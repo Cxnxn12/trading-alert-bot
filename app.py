@@ -53,7 +53,7 @@ def require_admin_pin(x_admin_pin: Optional[str] = Header(default=None)) -> None
     if not check_pin_valid(x_admin_pin):
         raise HTTPException(
             status_code=401,
-            detail="Code PIN requis ou incorrect. Clique sur 🔒 Code PIN en haut de la page.",
+            detail="Code PIN requis ou incorrect. Clique sur 🔒 Déverrouiller en haut de la page.",
         )
 
 
@@ -66,7 +66,7 @@ def require_mt5_token(x_bridge_token: Optional[str] = Header(default=None)) -> N
 
 
 # ---------------------------------------------------------------------------
-# Base de données SQLite locale + Synchro Cloud Supabase
+# Base de données SQLite locale + Migration TP/SL optionnels + Synchro Supabase
 # ---------------------------------------------------------------------------
 def get_conn() -> sqlite3.Connection:
     conn = sqlite3.connect(DB_PATH)
@@ -85,8 +85,8 @@ def init_db() -> None:
                 display_symbol TEXT NOT NULL,
                 direction TEXT NOT NULL,
                 entry REAL NOT NULL,
-                tp REAL NOT NULL,
-                sl REAL NOT NULL,
+                tp REAL,
+                sl REAL,
                 note TEXT DEFAULT '',
                 status TEXT NOT NULL DEFAULT 'WAITING_ENTRY',
                 initial_price REAL,
@@ -97,6 +97,45 @@ def init_db() -> None:
             )
             """
         )
+
+        # Migration douce si l'ancienne table avait tp/sl en NOT NULL
+        cols = conn.execute("PRAGMA table_info(alerts)").fetchall()
+        tp_notnull = any(c["name"] == "tp" and c["notnull"] == 1 for c in cols)
+        if tp_notnull:
+            conn.execute("ALTER TABLE alerts RENAME TO alerts_old")
+            conn.execute(
+                """
+                CREATE TABLE alerts (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    source TEXT NOT NULL,
+                    symbol TEXT NOT NULL,
+                    display_symbol TEXT NOT NULL,
+                    direction TEXT NOT NULL,
+                    entry REAL NOT NULL,
+                    tp REAL,
+                    sl REAL,
+                    note TEXT DEFAULT '',
+                    status TEXT NOT NULL DEFAULT 'WAITING_ENTRY',
+                    initial_price REAL,
+                    last_price REAL,
+                    created_at TEXT NOT NULL,
+                    entry_hit_at TEXT,
+                    closed_at TEXT
+                )
+                """
+            )
+            conn.execute(
+                """
+                INSERT INTO alerts
+                (id, source, symbol, display_symbol, direction, entry, tp, sl, note, status,
+                 initial_price, last_price, created_at, entry_hit_at, closed_at)
+                SELECT id, source, symbol, display_symbol, direction, entry, tp, sl, note, status,
+                       initial_price, last_price, created_at, entry_hit_at, closed_at
+                FROM alerts_old
+                """
+            )
+            conn.execute("DROP TABLE alerts_old")
+
         conn.execute(
             """
             CREATE TABLE IF NOT EXISTS events (
@@ -122,7 +161,7 @@ def init_db() -> None:
             """
         )
 
-        # Restauration automatique depuis Supabase si la base locale est vide (ex: redémarrage Render)
+        # Restauration automatique depuis Supabase si la base locale est vide
         alerts_cnt = conn.execute("SELECT COUNT(*) AS c FROM alerts").fetchone()["c"]
         if cloud.enabled and alerts_cnt == 0:
             snap = cloud.load_snapshot()
@@ -140,10 +179,10 @@ def init_db() -> None:
                             a.get("source", "DERIV"),
                             a.get("symbol", ""),
                             a.get("display_symbol", a.get("symbol", "")),
-                            a.get("direction", "BUY"),
+                            a.get("direction", "POI"),
                             a.get("entry", 0),
-                            a.get("tp", 0),
-                            a.get("sl", 0),
+                            a.get("tp"),
+                            a.get("sl"),
                             a.get("note", ""),
                             a.get("status", "WAITING_ENTRY"),
                             a.get("initial_price"),
@@ -164,7 +203,7 @@ def init_db() -> None:
                             ev.get("id"),
                             ev.get("alert_id", 0),
                             ev.get("symbol", ""),
-                            ev.get("direction", "BUY"),
+                            ev.get("direction", "POI"),
                             ev.get("event_type", "ENTRY"),
                             ev.get("price", 0),
                             ev.get("target_price", 0),
@@ -179,7 +218,6 @@ def init_db() -> None:
                         (str(k), str(v)),
                     )
 
-        # Pré-remplir le Webhook Discord si non défini (priorité env DISCORD_WEBHOOK_URL, sinon ../smc_bot/.env en local)
         cur = conn.execute("SELECT value FROM settings WHERE key = 'discord_webhook_url'").fetchone()
         env_wh = os.getenv("DISCORD_WEBHOOK_URL", "").strip()
         if cur is None or (not cur["value"] and env_wh):
@@ -243,23 +281,24 @@ def push_cloud_snapshot() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Modèles Pydantic
+# Modèles Pydantic (TP et SL désormais 100% optionnels !)
 # ---------------------------------------------------------------------------
 class AlertCreate(BaseModel):
     symbol: str = Field(..., min_length=1)
     source: str = Field(default="AUTO")
-    direction: str = Field(..., pattern="^(BUY|SELL)$")
+    direction: str = Field(default="POI", pattern="^(BUY|SELL|POI)$")
     entry: float
-    tp: float
-    sl: float
+    tp: Optional[float] = None
+    sl: Optional[float] = None
     note: str = ""
     already_in_trade: bool = False
 
 
 class AlertUpdate(BaseModel):
+    direction: Optional[str] = Field(default=None, pattern="^(BUY|SELL|POI)$")
     entry: float
-    tp: float
-    sl: float
+    tp: Optional[float] = None
+    sl: Optional[float] = None
     note: str = ""
 
 
@@ -285,19 +324,49 @@ feeds: Optional[PriceFeedManager] = None
 STARTED_AT = datetime.now(timezone.utc).isoformat()
 
 
-def validate_levels(direction: str, entry: float, tp: float, sl: float) -> None:
-    if entry <= 0 or tp <= 0 or sl <= 0:
-        raise HTTPException(status_code=400, detail="Les prix Entrée, TP et SL doivent être supérieurs à 0.")
-    if direction == "BUY":
-        if tp <= entry:
+def normalize_and_validate(
+    direction: str,
+    entry: float,
+    tp: Optional[float],
+    sl: Optional[float],
+    already_in_trade: bool = False,
+) -> str:
+    """
+    Valide les niveaux et déduit automatiquement BUY / SELL si l'utilisateur
+    était en mode 'POI' et ajoute un TP ou un SL.
+    """
+    if entry <= 0:
+        raise HTTPException(status_code=400, detail="Le prix d'Entrée doit être supérieur à 0.")
+    if tp is not None and tp <= 0:
+        raise HTTPException(status_code=400, detail="Le Take Profit (TP) doit être supérieur à 0 (ou laissé vide).")
+    if sl is not None and sl <= 0:
+        raise HTTPException(status_code=400, detail="Le Stop Loss (SL) doit être supérieur à 0 (ou laissé vide).")
+
+    if already_in_trade and tp is None and sl is None:
+        raise HTTPException(
+            status_code=400,
+            detail="Si tu es déjà en position, indique au moins un TP ou un SL à surveiller.",
+        )
+
+    final_dir = direction
+    if final_dir == "POI" and (tp is not None or sl is not None):
+        if tp is not None:
+            final_dir = "BUY" if tp > entry else "SELL"
+        elif sl is not None:
+            final_dir = "BUY" if sl < entry else "SELL"
+
+    if final_dir == "BUY":
+        if tp is not None and tp <= entry:
             raise HTTPException(status_code=400, detail="Pour un BUY (Achat), le Take Profit (TP) doit être supérieur à l'Entrée.")
-        if sl >= entry:
+        if sl is not None and sl >= entry:
             raise HTTPException(status_code=400, detail="Pour un BUY (Achat), le Stop Loss (SL) doit être inférieur à l'Entrée.")
-    else:
-        if tp >= entry:
+    elif final_dir == "SELL":
+        if tp is not None and tp >= entry:
             raise HTTPException(status_code=400, detail="Pour un SELL (Vente), le Take Profit (TP) doit être inférieur à l'Entrée.")
-        if sl <= entry:
+        if sl is not None and sl <= entry:
             raise HTTPException(status_code=400, detail="Pour un SELL (Vente), le Stop Loss (SL) doit être supérieur à l'Entrée.")
+
+    return final_dir
 
 
 def reload_active_cache() -> None:
@@ -330,22 +399,37 @@ async def trigger_alert_event(alert: dict, event_type: str, current_price: float
     aid = alert["id"]
     disp = alert["display_symbol"]
     direction = alert["direction"]
+    has_tp_or_sl = (alert.get("tp") is not None) or (alert.get("sl") is not None)
+    dir_lbl = "" if direction == "POI" else f" ({direction})"
 
     if event_type == "ENTRY":
         target = alert["entry"]
-        new_status = "IN_TRADE"
-        msg = f"🎯 ENTRÉE touchée sur {disp} ({direction}) à {fmt_price(current_price)} (cible {fmt_price(target)})"
-        alert["status"] = new_status
-        alert["entry_hit_at"] = now_str
-        with get_conn() as conn:
-            conn.execute(
-                "UPDATE alerts SET status = ?, entry_hit_at = ?, last_price = ? WHERE id = ?",
-                (new_status, now_str, current_price, aid),
-            )
+        if has_tp_or_sl:
+            new_status = "IN_TRADE"
+            msg = f"🎯 ENTRÉE touchée sur {disp}{dir_lbl} à {fmt_price(current_price)} (cible {fmt_price(target)}) — TP/SL actifs"
+            alert["status"] = new_status
+            alert["entry_hit_at"] = now_str
+            with get_conn() as conn:
+                conn.execute(
+                    "UPDATE alerts SET status = ?, entry_hit_at = ?, last_price = ? WHERE id = ?",
+                    (new_status, now_str, current_price, aid),
+                )
+        else:
+            # Alerte Entrée / Zone seule : on avertit le trader pour qu'il guette sa confirmation !
+            new_status = "ENTRY_HIT"
+            msg = f"👀 ZONE D'ENTRÉE atteinte sur {disp}{dir_lbl} à {fmt_price(current_price)} (niveau {fmt_price(target)}) — Guette ta confirmation !"
+            alert["status"] = new_status
+            alert["entry_hit_at"] = now_str
+            active_alerts_cache.pop(aid, None)
+            with get_conn() as conn:
+                conn.execute(
+                    "UPDATE alerts SET status = ?, entry_hit_at = ?, last_price = ? WHERE id = ?",
+                    (new_status, now_str, current_price, aid),
+                )
     elif event_type == "TP":
         target = alert["tp"]
         new_status = "TP_HIT"
-        msg = f"✅ TAKE PROFIT touché sur {disp} ({direction}) à {fmt_price(current_price)} (TP {fmt_price(target)})"
+        msg = f"✅ TAKE PROFIT touché sur {disp}{dir_lbl} à {fmt_price(current_price)} (TP {fmt_price(target)})"
         alert["status"] = new_status
         alert["closed_at"] = now_str
         active_alerts_cache.pop(aid, None)
@@ -357,7 +441,7 @@ async def trigger_alert_event(alert: dict, event_type: str, current_price: float
     else:  # SL
         target = alert["sl"]
         new_status = "SL_HIT"
-        msg = f"🛑 STOP LOSS touché sur {disp} ({direction}) à {fmt_price(current_price)} (SL {fmt_price(target)})"
+        msg = f"🛑 STOP LOSS touché sur {disp}{dir_lbl} à {fmt_price(current_price)} (SL {fmt_price(target)})"
         alert["status"] = new_status
         alert["closed_at"] = now_str
         active_alerts_cache.pop(aid, None)
@@ -369,7 +453,6 @@ async def trigger_alert_event(alert: dict, event_type: str, current_price: float
 
     log.info(msg)
 
-    # Bip PC local si activé (désactivé sur serveur Linux Cloud)
     if not IS_CLOUD and get_setting("pc_beep_enabled", "1") == "1":
         play_pc_beep(event_type)
 
@@ -460,8 +543,8 @@ async def on_price_tick(source: str, symbol: str, price: float, info: dict) -> N
 
         status = alert["status"]
         entry = alert["entry"]
-        tp = alert["tp"]
-        sl = alert["sl"]
+        tp = alert.get("tp")
+        sl = alert.get("sl")
         direction = alert["direction"]
 
         if status == "WAITING_ENTRY":
@@ -480,14 +563,14 @@ async def on_price_tick(source: str, symbol: str, price: float, info: dict) -> N
 
         elif status == "IN_TRADE":
             if direction == "BUY":
-                if price >= tp:
+                if tp is not None and price >= tp:
                     await trigger_alert_event(alert, "TP", price)
-                elif price <= sl:
+                elif sl is not None and price <= sl:
                     await trigger_alert_event(alert, "SL", price)
-            else:  # SELL
-                if price <= tp:
+            elif direction == "SELL":
+                if tp is not None and price <= tp:
                     await trigger_alert_event(alert, "TP", price)
-                elif price >= sl:
+                elif sl is not None and price >= sl:
                     await trigger_alert_event(alert, "SL", price)
 
 
@@ -511,12 +594,14 @@ app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
 @app.get("/")
 async def index():
-    return FileResponse(STATIC_DIR / "index.html")
+    target = STATIC_DIR / "index.html"
+    if not target.exists():
+        target = BASE_DIR / "index.html"
+    return FileResponse(target)
 
 
 @app.api_route("/health", methods=["GET", "HEAD"])
 async def health_check(request: Request):
-    """Endpoint Keep-Alive H24 pour Render, UptimeRobot (HEAD/GET) et cron-job.org."""
     if request.method == "HEAD":
         return Response(status_code=200)
     return {
@@ -604,7 +689,9 @@ async def get_quote(symbol: str, source: str = "AUTO"):
 
 @app.post("/api/alerts", dependencies=[Depends(require_admin_pin)])
 async def create_alert(body: AlertCreate):
-    validate_levels(body.direction, body.entry, body.tp, body.sl)
+    final_dir = normalize_and_validate(
+        body.direction, body.entry, body.tp, body.sl, body.already_in_trade
+    )
     src, backend_sym, disp_sym = resolve_symbol(body.symbol, body.source)
 
     init_price = None
@@ -628,7 +715,7 @@ async def create_alert(body: AlertCreate):
                 src,
                 backend_sym,
                 disp_sym,
-                body.direction,
+                final_dir,
                 body.entry,
                 body.tp,
                 body.sl,
@@ -655,18 +742,28 @@ async def update_alert(alert_id: int, body: AlertUpdate):
         existing = conn.execute("SELECT * FROM alerts WHERE id = ?", (alert_id,)).fetchone()
         if not existing:
             raise HTTPException(status_code=404, detail="Alerte introuvable")
-        direction = existing["direction"]
-        validate_levels(direction, body.entry, body.tp, body.sl)
+        base_dir = body.direction or existing["direction"]
+        final_dir = normalize_and_validate(base_dir, body.entry, body.tp, body.sl, False)
 
         init_price = existing["last_price"] or existing["initial_price"]
+        new_status = existing["status"]
+        # Si la zone d'entrée avait été atteinte (ENTRY_HIT) et que le trader ajoute maintenant son TP et/ou SL après confirmation :
+        if new_status == "ENTRY_HIT" and (body.tp is not None or body.sl is not None):
+            new_status = "IN_TRADE"
+
         conn.execute(
-            "UPDATE alerts SET entry = ?, tp = ?, sl = ?, note = ?, initial_price = ? WHERE id = ?",
-            (body.entry, body.tp, body.sl, body.note.strip(), init_price, alert_id),
+            "UPDATE alerts SET direction = ?, entry = ?, tp = ?, sl = ?, note = ?, initial_price = ?, status = ? WHERE id = ?",
+            (final_dir, body.entry, body.tp, body.sl, body.note.strip(), init_price, new_status, alert_id),
         )
         updated = dict(conn.execute("SELECT * FROM alerts WHERE id = ?", (alert_id,)).fetchone())
 
     if updated["status"] in ("WAITING_ENTRY", "IN_TRADE"):
         active_alerts_cache[alert_id] = updated
+        if feeds:
+            feeds.ensure_watched(updated["source"], updated["symbol"])
+    else:
+        active_alerts_cache.pop(alert_id, None)
+
     push_cloud_snapshot()
     await broadcast_ws({"type": "alerts_updated"})
     return updated
@@ -708,6 +805,11 @@ async def mark_entered(alert_id: int):
         existing = conn.execute("SELECT * FROM alerts WHERE id = ?", (alert_id,)).fetchone()
         if not existing:
             raise HTTPException(status_code=404, detail="Alerte introuvable")
+        if existing["tp"] is None and existing["sl"] is None:
+            raise HTTPException(
+                status_code=400,
+                detail="Clique sur '➕ Ajouter TP/SL' pour renseigner ton TP et ton SL avant de passer en position.",
+            )
         conn.execute(
             "UPDATE alerts SET status = 'IN_TRADE', entry_hit_at = ? WHERE id = ?",
             (now_str, alert_id),
@@ -718,6 +820,20 @@ async def mark_entered(alert_id: int):
     push_cloud_snapshot()
     await broadcast_ws({"type": "alerts_updated"})
     return updated
+
+
+@app.post("/api/alerts/{alert_id}/archive", dependencies=[Depends(require_admin_pin)])
+async def archive_entry_alert(alert_id: int):
+    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    active_alerts_cache.pop(alert_id, None)
+    with get_conn() as conn:
+        conn.execute(
+            "UPDATE alerts SET status = 'DONE_ENTRY', closed_at = ? WHERE id = ?",
+            (now_str, alert_id),
+        )
+    push_cloud_snapshot()
+    await broadcast_ws({"type": "alerts_updated"})
+    return {"ok": True}
 
 
 @app.delete("/api/alerts/{alert_id}", dependencies=[Depends(require_admin_pin)])
@@ -733,7 +849,7 @@ async def delete_alert(alert_id: int):
 @app.delete("/api/alerts-completed", dependencies=[Depends(require_admin_pin)])
 async def clear_completed_alerts():
     with get_conn() as conn:
-        conn.execute("DELETE FROM alerts WHERE status IN ('TP_HIT', 'SL_HIT')")
+        conn.execute("DELETE FROM alerts WHERE status IN ('TP_HIT', 'SL_HIT', 'DONE_ENTRY')")
     push_cloud_snapshot()
     await broadcast_ws({"type": "alerts_updated"})
     return {"ok": True}
