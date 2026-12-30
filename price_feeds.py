@@ -1,0 +1,349 @@
+import asyncio
+import json
+import logging
+import time
+from typing import Callable, Dict, Optional, Set, Tuple
+
+import websockets
+
+log = logging.getLogger("alert_bot.feeds")
+
+DERIV_WS_URL = "wss://api.derivws.com/trading/v1/options/ws/public"
+
+# Alias pratiques -> symbole exact Deriv
+DERIV_ALIASES = {
+    "XAUUSD": "frxXAUUSD",
+    "GOLD": "frxXAUUSD",
+    "XAGUSD": "frxXAGUSD",
+    "EURUSD": "frxEURUSD",
+    "GBPUSD": "frxGBPUSD",
+    "USDJPY": "frxUSDJPY",
+    "USDCAD": "frxUSDCAD",
+    "USDCHF": "frxUSDCHF",
+    "AUDUSD": "frxAUDUSD",
+    "NZDUSD": "frxNZDUSD",
+    "EURGBP": "frxEURGBP",
+    "EURJPY": "frxEURJPY",
+    "GBPJPY": "frxGBPJPY",
+    "EURCHF": "frxEURCHF",
+    "AUDCAD": "frxAUDCAD",
+    "AUDCHF": "frxAUDCHF",
+    "AUDNZD": "frxAUDNZD",
+    "BTCUSD": "cryBTCUSD",
+    "ETHUSD": "cryETHUSD",
+    "V10": "R_10",
+    "V25": "R_25",
+    "V50": "R_50",
+    "V75": "R_75",
+    "V100": "R_100",
+    "V10_1S": "1HZ10V",
+    "V15_1S": "1HZ15V",
+    "V25_1S": "1HZ25V",
+    "V30_1S": "1HZ30V",
+    "V50_1S": "1HZ50V",
+    "V75_1S": "1HZ75V",
+    "V100_1S": "1HZ100V",
+    "BOOM300": "BOOM300N",
+    "BOOM500": "BOOM500",
+    "BOOM1000": "BOOM1000",
+    "CRASH300": "CRASH300N",
+    "CRASH500": "CRASH500",
+    "CRASH1000": "CRASH1000",
+    "STEP": "stpRNG",
+}
+
+MT5_KEYWORDS = ("GAINX", "PAINX", "FX VOL", "SFX VOL", "FLIPX", "SYNTX")
+
+
+def resolve_symbol(raw_symbol: str, source: str = "AUTO") -> Tuple[str, str, str]:
+    """
+    Retourne (source_finale, backend_symbol, display_symbol).
+    source_finale est 'DERIV' ou 'MT5'.
+    """
+    clean = (raw_symbol or "").strip()
+    upper = clean.upper().replace("/", "")
+    src = (source or "AUTO").upper().strip()
+
+    if src == "MT5":
+        return "MT5", clean, clean
+
+    if src == "AUTO":
+        for kw in MT5_KEYWORDS:
+            if kw in upper:
+                return "MT5", clean, clean
+
+    # Par défaut : DERIV
+    if upper in DERIV_ALIASES:
+        return "DERIV", DERIV_ALIASES[upper], upper
+    if clean.lower().startswith("frx") or clean.lower().startswith("cry"):
+        prefix = clean[:3].lower()
+        rest = clean[3:].upper()
+        return "DERIV", prefix + rest, rest
+    return "DERIV", clean, clean
+
+
+class PriceFeedManager:
+    """
+    Gère en temps réel :
+    1. Le flux WebSocket Deriv (Forex, Or, Crypto Deriv, Indices Volatility/Boom/Crash/Jump)
+    2. Le flux MetaTrader 5 (soit via librairie Python MetaTrader5 si dispo, soit via le pont EA MQL5)
+    """
+
+    def __init__(self, on_tick: Callable[[str, str, float, dict], asyncio.Future]):
+        self.on_tick = on_tick
+        # Clé: f"{source}:{backend_symbol}" -> dict info prix
+        self.prices: Dict[str, dict] = {}
+        self.wanted_deriv: Set[str] = {"R_75", "R_10", "1HZ10V", "frxXAUUSD", "frxEURUSD"}
+        self.wanted_mt5: Set[str] = set()
+
+        self.deriv_connected: bool = False
+        self.deriv_last_msg_ts: float = 0.0
+        self.deriv_subscribed: Set[str] = set()
+        self.deriv_closed_symbols: Dict[str, str] = {}
+        self._ws = None
+        self._sub_queue: asyncio.Queue = asyncio.Queue()
+
+        self.mt5_mode: str = "attente_ea"  # 'python_direct', 'ea_bridge', ou 'attente_ea'
+        self.mt5_last_seen_ts: float = 0.0
+        self._mt5_py_available: bool = False
+        self._running: bool = False
+
+    def ensure_watched(self, source: str, backend_symbol: str) -> None:
+        if source == "DERIV":
+            if backend_symbol not in self.wanted_deriv:
+                self.wanted_deriv.add(backend_symbol)
+            if backend_symbol not in self.deriv_subscribed:
+                try:
+                    self._sub_queue.put_nowait(backend_symbol)
+                except Exception:
+                    pass
+        elif source == "MT5":
+            self.wanted_mt5.add(backend_symbol)
+
+    def get_price(self, source: str, backend_symbol: str) -> Optional[dict]:
+        key = f"{source}:{backend_symbol}"
+        if key in self.prices:
+            return self.prices[key]
+        # Recherche insensible à la casse pour MT5 (ex: 'gainx 400' vs 'GainX 400')
+        target = f"{source}:{backend_symbol}".upper()
+        for k, v in self.prices.items():
+            if k.upper() == target:
+                return v
+        return None
+
+    async def ingest_mt5_ticks(self, ticks: list) -> int:
+        """Appelé par l'endpoint HTTP /api/mt5/ticks (pont EA MQL5) ou le poller Python."""
+        now = time.time()
+        self.mt5_last_seen_ts = now
+        if self.mt5_mode == "attente_ea":
+            self.mt5_mode = "ea_bridge"
+
+        count = 0
+        for item in ticks:
+            sym = str(item.get("symbol", "")).strip()
+            if not sym:
+                continue
+            bid = item.get("bid")
+            ask = item.get("ask")
+            price = item.get("price")
+            if price is None:
+                price = bid if bid is not None else ask
+            if price is None:
+                continue
+            price_f = float(price)
+            info = {
+                "source": "MT5",
+                "symbol": sym,
+                "price": price_f,
+                "bid": float(bid) if bid is not None else price_f,
+                "ask": float(ask) if ask is not None else price_f,
+                "ts": now,
+                "market_closed": False,
+            }
+            self.prices[f"MT5:{sym}"] = info
+            count += 1
+            await self.on_tick("MT5", sym, price_f, info)
+        return count
+
+    async def start(self) -> None:
+        self._running = True
+        asyncio.create_task(self._deriv_loop())
+        asyncio.create_task(self._deriv_retry_closed_loop())
+        asyncio.create_task(self._mt5_python_loop())
+
+    async def _send_deriv_sub(self, ws, sym: str) -> None:
+        await ws.send(json.dumps({"ticks": sym, "subscribe": 1}))
+
+    async def _fetch_deriv_last_price(self, ws, sym: str) -> None:
+        await ws.send(
+            json.dumps(
+                {
+                    "ticks_history": sym,
+                    "count": 1,
+                    "end": "latest",
+                    "style": "ticks",
+                }
+            )
+        )
+
+    async def _deriv_retry_closed_loop(self) -> None:
+        """Réessaie toutes les 45s les marchés Deriv fermés (ex: pause quotidienne Forex 22h-23h UTC)."""
+        while self._running:
+            await asyncio.sleep(45)
+            if self.deriv_connected and self._ws and self.deriv_closed_symbols:
+                for sym in list(self.deriv_closed_symbols.keys()):
+                    try:
+                        await self._send_deriv_sub(self._ws, sym)
+                    except Exception:
+                        break
+
+    async def _deriv_loop(self) -> None:
+        while self._running:
+            try:
+                async with websockets.connect(
+                    DERIV_WS_URL,
+                    additional_headers={"Origin": "https://app.deriv.com"},
+                    open_timeout=15,
+                    ping_interval=20,
+                    ping_timeout=20,
+                ) as ws:
+                    self._ws = ws
+                    self.deriv_connected = True
+                    self.deriv_subscribed.clear()
+                    log.info("Connecté au flux temps réel Deriv")
+
+                    # Vider l'ancienne file et souscrire à tous les symboles voulus
+                    while not self._sub_queue.empty():
+                        try:
+                            self._sub_queue.get_nowait()
+                        except Exception:
+                            break
+
+                    for sym in list(self.wanted_deriv):
+                        await self._send_deriv_sub(ws, sym)
+                        self.deriv_subscribed.add(sym)
+
+                    async def sub_worker():
+                        while self.deriv_connected:
+                            sym = await self._sub_queue.get()
+                            if sym not in self.deriv_subscribed:
+                                await self._send_deriv_sub(ws, sym)
+                                self.deriv_subscribed.add(sym)
+
+                    worker_task = asyncio.create_task(sub_worker())
+                    try:
+                        async for raw in ws:
+                            self.deriv_last_msg_ts = time.time()
+                            data = json.loads(raw)
+                            msg_type = data.get("msg_type")
+
+                            if "error" in data:
+                                err = data["error"]
+                                code = err.get("code", "")
+                                echo = data.get("echo_req", {})
+                                sym = echo.get("ticks") or echo.get("ticks_history")
+                                if sym and code == "MarketIsClosed":
+                                    self.deriv_closed_symbols[sym] = err.get("message", "Marché fermé")
+                                    self.deriv_subscribed.discard(sym)
+                                    await self._fetch_deriv_last_price(ws, sym)
+                                elif sym:
+                                    log.warning("Erreur Deriv sur %s: %s", sym, err.get("message"))
+                                continue
+
+                            if msg_type == "tick" and "tick" in data:
+                                t = data["tick"]
+                                sym = t.get("symbol")
+                                quote = float(t.get("quote"))
+                                bid = float(t.get("bid", quote))
+                                ask = float(t.get("ask", quote))
+                                self.deriv_closed_symbols.pop(sym, None)
+                                info = {
+                                    "source": "DERIV",
+                                    "symbol": sym,
+                                    "price": quote,
+                                    "bid": bid,
+                                    "ask": ask,
+                                    "ts": time.time(),
+                                    "market_closed": False,
+                                }
+                                self.prices[f"DERIV:{sym}"] = info
+                                await self.on_tick("DERIV", sym, quote, info)
+
+                            elif msg_type == "history" and "history" in data:
+                                echo = data.get("echo_req", {})
+                                sym = echo.get("ticks_history")
+                                prices = data["history"].get("prices") or []
+                                if sym and prices:
+                                    quote = float(prices[-1])
+                                    info = {
+                                        "source": "DERIV",
+                                        "symbol": sym,
+                                        "price": quote,
+                                        "bid": quote,
+                                        "ask": quote,
+                                        "ts": time.time(),
+                                        "market_closed": sym in self.deriv_closed_symbols,
+                                        "closed_msg": self.deriv_closed_symbols.get(sym, ""),
+                                    }
+                                    self.prices[f"DERIV:{sym}"] = info
+                    finally:
+                        worker_task.cancel()
+
+            except Exception as exc:
+                log.warning("Déconnexion Deriv WS (%s), reconnexion dans 3s...", exc)
+            finally:
+                self.deriv_connected = False
+                self._ws = None
+            await asyncio.sleep(3)
+
+    async def _mt5_python_loop(self) -> None:
+        """Si le package Python MetaTrader5 est installé, lit directement les ticks MT5 locaux."""
+        try:
+            import MetaTrader5 as mt5  # type: ignore
+        except ImportError:
+            return
+
+        self._mt5_py_available = True
+        initialized = False
+        while self._running:
+            try:
+                if not initialized:
+                    initialized = bool(mt5.initialize())
+                    if initialized:
+                        self.mt5_mode = "python_direct"
+                        log.info("Connecté directement au terminal MetaTrader 5 local via Python")
+                    else:
+                        await asyncio.sleep(5)
+                        continue
+
+                ticks_batch = []
+                for sym in list(self.wanted_mt5):
+                    mt5.symbol_select(sym, True)
+                    tick = mt5.symbol_info_tick(sym)
+                    if tick is not None and (tick.bid > 0 or tick.ask > 0):
+                        price = tick.bid if tick.bid > 0 else tick.ask
+                        ticks_batch.append(
+                            {
+                                "symbol": sym,
+                                "bid": tick.bid,
+                                "ask": tick.ask,
+                                "price": price,
+                            }
+                        )
+                if ticks_batch:
+                    await self.ingest_mt5_ticks(ticks_batch)
+            except Exception as exc:
+                log.warning("Erreur boucle MT5 Python: %s", exc)
+                initialized = False
+            await asyncio.sleep(0.8)
+
+    def status_dict(self) -> dict:
+        now = time.time()
+        mt5_online = (now - self.mt5_last_seen_ts) < 12.0
+        return {
+            "deriv_connected": self.deriv_connected,
+            "deriv_symbols_count": len(self.prices),
+            "mt5_connected": mt5_online,
+            "mt5_mode": self.mt5_mode if mt5_online else "attente_ea",
+            "mt5_last_seen_sec": round(now - self.mt5_last_seen_ts, 1) if self.mt5_last_seen_ts else None,
+        }
