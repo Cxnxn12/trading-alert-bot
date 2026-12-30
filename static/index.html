@@ -3,6 +3,13 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#131a2a" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="AlertBot" />
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="icon" type="image/png" sizes="192x192" href="/static/icon-192.png" />
+  <link rel="apple-touch-icon" href="/static/icon-192.png" />
   <title>Trading Alert Bot — Entrée • Confirmation • TP • SL</title>
   <style>
     :root {
@@ -329,6 +336,7 @@
           <span class="dot on"></span>
           <span>Cloud Supabase</span>
         </div>
+        <button class="btn-sm" id="btn-install-pwa" style="border-color:var(--blue); background:rgba(59,130,246,0.16); color:#93c5fd;" onclick="installPWA()">📲 Installer l'App</button>
         <button class="btn-sm" id="btn-pin" style="display:none;" onclick="promptPin()">🔒 Code PIN</button>
         <button class="btn-sm" id="btn-sound-toggle" onclick="toggleMute()">🔊 Son ON</button>
         <button class="btn-sm" onclick="testSound()">🎵 Tester Son</button>
@@ -701,6 +709,66 @@
     let currentFormQuote = null;
     let prevLivePrices = {};
     let adminPin = localStorage.getItem('alert_bot_pin') || '';
+    let deferredInstallPrompt = null;
+    let swRegistration = null;
+
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('/sw.js', { scope: '/' })
+        .then((reg) => { swRegistration = reg; })
+        .catch(() => {});
+    }
+
+    const isStandalone = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+    if (isStandalone) {
+      window.addEventListener('DOMContentLoaded', () => {
+        const b = document.getElementById('btn-install-pwa');
+        if (b) b.style.display = 'none';
+      });
+    }
+
+    window.addEventListener('beforeinstallprompt', (e) => {
+      e.preventDefault();
+      deferredInstallPrompt = e;
+      const b = document.getElementById('btn-install-pwa');
+      if (b) b.style.display = 'inline-block';
+    });
+
+    window.addEventListener('appinstalled', () => {
+      deferredInstallPrompt = null;
+      const b = document.getElementById('btn-install-pwa');
+      if (b) b.style.display = 'none';
+      showToast('TP', '📲 Application installée !', 'Trading Alert Bot est maintenant installé sur ton appareil (100% gratuit).');
+    });
+
+    async function installPWA() {
+      if (deferredInstallPrompt) {
+        deferredInstallPrompt.prompt();
+        await deferredInstallPrompt.userChoice;
+        deferredInstallPrompt = null;
+      } else {
+        showToast(
+          'ENTRY',
+          '📲 Installer depuis ton navigateur',
+          'Sur Chrome (PC ou Android) : clique sur le menu ⋮ en haut à droite → "Installer l\'application" (ou "Ajouter à l\'écran d\'accueil"). Sur iPhone (Safari) : Partager → "Sur l\'écran d\'accueil".'
+        );
+      }
+    }
+
+    function sendNativeNotification(title, body) {
+      if (!('Notification' in window) || Notification.permission !== 'granted') return;
+      if (swRegistration && swRegistration.showNotification) {
+        swRegistration.showNotification(title, {
+          body,
+          icon: '/static/icon-192.png',
+          badge: '/static/icon-192.png',
+          vibrate: [200, 100, 200],
+        }).catch(() => {
+          try { new Notification(title, { body, icon: '/static/icon-192.png' }); } catch (e) {}
+        });
+      } else {
+        try { new Notification(title, { body, icon: '/static/icon-192.png' }); } catch (e) {}
+      }
+    }
 
     function apiHeaders(extra = {}) {
       const h = { ...extra };
@@ -779,7 +847,7 @@
       const perm = await Notification.requestPermission();
       updateNotifBtn();
       if (perm === 'granted') {
-        new Notification('Trading Alert Bot', { body: 'Notifications activées !' });
+        sendNativeNotification('Trading Alert Bot', 'Notifications activées !');
       }
     }
 
@@ -1386,9 +1454,7 @@
             e.event_type === 'TP' ? `✅ TAKE PROFIT TOUCHÉ — ${e.symbol}` :
             `🛑 STOP LOSS TOUCHÉ — ${e.symbol}`;
           showToast(e.event_type, title, e.message);
-          if ('Notification' in window && Notification.permission === 'granted') {
-            new Notification(title, { body: e.message });
-          }
+          sendNativeNotification(title, e.message);
           loadState();
         } else if (data.type === 'alerts_updated') {
           loadState();
