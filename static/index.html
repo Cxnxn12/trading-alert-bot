@@ -349,9 +349,142 @@
             <input type="hidden" id="edit-id" value="" />
 
             <div class="form-group" id="symbol-group">
-              <label>Actif / Symbole & Source</label>
+              <label>Catalogue rapide (Or XAUUSD • Tous les Indices Deriv • Forex peu volatil • MT5)</label>
+              <select id="catalog-select" onchange="onCatalogPick(this)" style="margin-bottom:8px; border-color:#33456b;">
+                <option value="">📋 Choisir un actif dans la liste complète...</option>
+
+                <optgroup label="🥇 Or & Métaux (Prioritaire)">
+                  <option value="XAUUSD|DERIV">🥇 XAUUSD — Or / Gold (Deriv)</option>
+                  <option value="WLDXAU|DERIV">🥇 WLDXAU — Gold Basket (Panier Or Deriv)</option>
+                  <option value="XAGUSD|DERIV">🥈 XAGUSD — Argent / Silver</option>
+                </optgroup>
+
+                <optgroup label="💱 Forex Peu Volatiles (Crosses calmes & Majeures stables)">
+                  <option value="EURGBP|DERIV">EURGBP — EUR/GBP (Très calme)</option>
+                  <option value="EURCHF|DERIV">EURCHF — EUR/CHF (Très calme)</option>
+                  <option value="AUDCHF|DERIV">AUDCHF — AUD/CHF (Peu volatil)</option>
+                  <option value="AUDNZD|DERIV">AUDNZD — AUD/NZD (Range calme)</option>
+                  <option value="AUDCAD|DERIV">AUDCAD — AUD/CAD (Peu volatil)</option>
+                  <option value="EURCAD|DERIV">EURCAD — EUR/CAD (Calme)</option>
+                  <option value="USDCHF|DERIV">USDCHF — USD/CHF (Majeure calme)</option>
+                  <option value="AUDUSD|DERIV">AUDUSD — AUD/USD (Majeure douce)</option>
+                  <option value="NZDUSD|DERIV">NZDUSD — NZD/USD (Majeure douce)</option>
+                  <option value="USDCAD|DERIV">USDCAD — USD/CAD (Majeure stable)</option>
+                  <option value="EURUSD|DERIV">EURUSD — EUR/USD (Majeure liquide)</option>
+                  <option value="GBPCHF|DERIV">GBPCHF — GBP/CHF</option>
+                  <option value="GBPCAD|DERIV">GBPCAD — GBP/CAD</option>
+                  <option value="GBPUSD|DERIV">GBPUSD — GBP/USD</option>
+                  <option value="USDJPY|DERIV">USDJPY — USD/JPY</option>
+                  <option value="AUDJPY|DERIV">AUDJPY — AUD/JPY</option>
+                  <option value="NZDJPY|DERIV">NZDJPY — NZD/JPY</option>
+                </optgroup>
+
+                <optgroup label="📉 Deriv — Volatility Indices (Peu volatils → Volatils)">
+                  <option value="R_10|DERIV">R_10 — Volatility 10 Index (Doux)</option>
+                  <option value="1HZ10V|DERIV">1HZ10V — Volatility 10 (1s) Index (Doux)</option>
+                  <option value="1HZ15V|DERIV">1HZ15V — Volatility 15 (1s) Index (Doux)</option>
+                  <option value="R_25|DERIV">R_25 — Volatility 25 Index</option>
+                  <option value="1HZ25V|DERIV">1HZ25V — Volatility 25 (1s) Index</option>
+                  <option value="1HZ30V|DERIV">1HZ30V — Volatility 30 (1s) Index</option>
+                  <option value="R_50|DERIV">R_50 — Volatility 50 Index</option>
+                  <option value="1HZ50V|DERIV">1HZ50V — Volatility 50 (1s) Index</option>
+                  <option value="R_75|DERIV">R_75 — Volatility 75 Index</option>
+                  <option value="1HZ75V|DERIV">1HZ75V — Volatility 75 (1s) Index</option>
+                  <option value="1HZ90V|DERIV">1HZ90V — Volatility 90 (1s) Index</option>
+                  <option value="R_100|DERIV">R_100 — Volatility 100 Index</option>
+                  <option value="1HZ100V|DERIV">1HZ100V — Volatility 100 (1s) Index</option>
+                </optgroup>
+
+                <optgroup label="🪜 Deriv — Step Indices (Tous : 100 à 500)">
+                  <option value="stpRNG|DERIV">stpRNG — Step Index 100</option>
+                  <option value="stpRNG2|DERIV">stpRNG2 — Step Index 200</option>
+                  <option value="stpRNG3|DERIV">stpRNG3 — Step Index 300</option>
+                  <option value="stpRNG4|DERIV">stpRNG4 — Step Index 400</option>
+                  <option value="stpRNG5|DERIV">stpRNG5 — Step Index 500</option>
+                </optgroup>
+
+                <optgroup label="💥 Deriv — Boom Indices (Tous : 50 à 1000)">
+                  <option value="BOOM50|DERIV">BOOM50 — Boom 50 Index</option>
+                  <option value="BOOM99|DERIV">BOOM99 — Boom 99 Index</option>
+                  <option value="BOOM100|DERIV">BOOM100 — Boom 100 Index</option>
+                  <option value="BOOM150N|DERIV">BOOM150N — Boom 150 Index</option>
+                  <option value="BOOM200|DERIV">BOOM200 — Boom 200 Index</option>
+                  <option value="BOOM300N|DERIV">BOOM300N — Boom 300 Index</option>
+                  <option value="BOOM500|DERIV">BOOM500 — Boom 500 Index</option>
+                  <option value="BOOM600|DERIV">BOOM600 — Boom 600 Index</option>
+                  <option value="BOOM900|DERIV">BOOM900 — Boom 900 Index</option>
+                  <option value="BOOM1000|DERIV">BOOM1000 — Boom 1000 Index</option>
+                </optgroup>
+
+                <optgroup label="📉 Deriv — Crash Indices (Tous : 50 à 1000)">
+                  <option value="CRASH50|DERIV">CRASH50 — Crash 50 Index</option>
+                  <option value="CRASH99|DERIV">CRASH99 — Crash 99 Index</option>
+                  <option value="CRASH100|DERIV">CRASH100 — Crash 100 Index</option>
+                  <option value="CRASH150N|DERIV">CRASH150N — Crash 150 Index</option>
+                  <option value="CRASH200|DERIV">CRASH200 — Crash 200 Index</option>
+                  <option value="CRASH300N|DERIV">CRASH300N — Crash 300 Index</option>
+                  <option value="CRASH500|DERIV">CRASH500 — Crash 500 Index</option>
+                  <option value="CRASH600|DERIV">CRASH600 — Crash 600 Index</option>
+                  <option value="CRASH900|DERIV">CRASH900 — Crash 900 Index</option>
+                  <option value="CRASH1000|DERIV">CRASH1000 — Crash 1000 Index</option>
+                </optgroup>
+
+                <optgroup label="⚡ Deriv — Jump Indices (Tous : 10 à 100)">
+                  <option value="JD10|DERIV">JD10 — Jump 10 Index</option>
+                  <option value="JD25|DERIV">JD25 — Jump 25 Index</option>
+                  <option value="JD50|DERIV">JD50 — Jump 50 Index</option>
+                  <option value="JD75|DERIV">JD75 — Jump 75 Index</option>
+                  <option value="JD100|DERIV">JD100 — Jump 100 Index</option>
+                </optgroup>
+
+                <optgroup label="🔄 Deriv — Range Break, Daily Reset & Forex Baskets">
+                  <option value="RB100|DERIV">RB100 — Range Break 100 Index</option>
+                  <option value="RB200|DERIV">RB200 — Range Break 200 Index</option>
+                  <option value="RDBULL|DERIV">RDBULL — Bull Market Index</option>
+                  <option value="RDBEAR|DERIV">RDBEAR — Bear Market Index</option>
+                  <option value="WLDUSD|DERIV">WLDUSD — USD Basket</option>
+                  <option value="WLDEUR|DERIV">WLDEUR — EUR Basket</option>
+                  <option value="WLDGBP|DERIV">WLDGBP — GBP Basket</option>
+                  <option value="WLDAUD|DERIV">WLDAUD — AUD Basket</option>
+                </optgroup>
+
+                <optgroup label="🏛️ Deriv — Indices Boursiers Mondiaux (OTC)">
+                  <option value="OTC_DJI|DERIV">US30 (OTC_DJI) — Wall Street 30</option>
+                  <option value="OTC_NDX|DERIV">NAS100 (OTC_NDX) — US Tech 100</option>
+                  <option value="OTC_SPC|DERIV">US500 (OTC_SPC) — US 500</option>
+                  <option value="OTC_GDAXI|DERIV">GER40 (OTC_GDAXI) — Germany 40</option>
+                  <option value="OTC_FTSE|DERIV">UK100 (OTC_FTSE) — UK 100</option>
+                  <option value="OTC_FCHI|DERIV">FRA40 (OTC_FCHI) — France 40</option>
+                  <option value="OTC_SX5E|DERIV">EU50 (OTC_SX5E) — Euro 50</option>
+                  <option value="OTC_SSMI|DERIV">SWISS20 (OTC_SSMI) — Swiss 20</option>
+                  <option value="OTC_N225|DERIV">JP225 (OTC_N225) — Japan 225</option>
+                  <option value="OTC_AS51|DERIV">AUS200 (OTC_AS51) — Australia 200</option>
+                  <option value="OTC_AEX|DERIV">NL25 (OTC_AEX) — Netherlands 25</option>
+                  <option value="OTC_HSI|DERIV">HK50 (OTC_HSI) — Hong Kong 50</option>
+                </optgroup>
+
+                <optgroup label="🖥️ MT5 / Weltrade (Indices Synthétiques)">
+                  <option value="FX Vol 20|MT5">FX Vol 20 (MT5 Weltrade — Peu volatil)</option>
+                  <option value="SFX Vol 20|MT5">SFX Vol 20 (MT5 Weltrade — Peu volatil)</option>
+                  <option value="FX Vol 40|MT5">FX Vol 40 (MT5 Weltrade)</option>
+                  <option value="SFX Vol 40|MT5">SFX Vol 40 (MT5 Weltrade)</option>
+                  <option value="GainX 400|MT5">GainX 400 (MT5 Weltrade)</option>
+                  <option value="PainX 400|MT5">PainX 400 (MT5 Weltrade)</option>
+                  <option value="GainX 600|MT5">GainX 600 (MT5 Weltrade)</option>
+                  <option value="PainX 600|MT5">PainX 600 (MT5 Weltrade)</option>
+                  <option value="GainX 800|MT5">GainX 800 (MT5 Weltrade)</option>
+                  <option value="PainX 800|MT5">PainX 800 (MT5 Weltrade)</option>
+                  <option value="GainX 999|MT5">GainX 999 (MT5 Weltrade)</option>
+                  <option value="PainX 999|MT5">PainX 999 (MT5 Weltrade)</option>
+                  <option value="GainX 1200|MT5">GainX 1200 (MT5 Weltrade)</option>
+                  <option value="PainX 1200|MT5">PainX 1200 (MT5 Weltrade)</option>
+                  <option value="FlipX 1|MT5">FlipX 1 (MT5 Weltrade)</option>
+                </optgroup>
+              </select>
+
+              <label>Ou recherche / saisie directe</label>
               <div class="row-2">
-                <input type="text" id="inp-symbol" list="symbols-list" placeholder="Ex: XAUUSD, R_75, GainX 400" required autocomplete="off" oninput="onSymbolInput()" />
+                <input type="text" id="inp-symbol" list="symbols-list" placeholder="Ex: XAUUSD, EURGBP, R_10, stpRNG, BOOM500..." required autocomplete="off" oninput="onSymbolInput()" />
                 <select id="inp-source" onchange="onSymbolInput()">
                   <option value="AUTO">Auto</option>
                   <option value="DERIV">Deriv</option>
@@ -359,30 +492,94 @@
                 </select>
               </div>
               <datalist id="symbols-list">
-                <option value="XAUUSD">Or / Gold (Deriv)</option>
-                <option value="EURUSD">EUR/USD</option>
-                <option value="GBPUSD">GBP/USD</option>
-                <option value="USDJPY">USD/JPY</option>
-                <option value="R_75">Volatility 75 Index</option>
+                <option value="XAUUSD">🥇 Or / Gold (Deriv)</option>
+                <option value="WLDXAU">🥇 Gold Basket (Deriv)</option>
+                <option value="EURGBP">Forex peu volatil — EUR/GBP</option>
+                <option value="EURCHF">Forex peu volatil — EUR/CHF</option>
+                <option value="AUDCHF">Forex peu volatil — AUD/CHF</option>
+                <option value="AUDNZD">Forex peu volatil — AUD/NZD</option>
+                <option value="AUDCAD">Forex peu volatil — AUD/CAD</option>
+                <option value="EURCAD">Forex peu volatil — EUR/CAD</option>
+                <option value="USDCHF">Forex peu volatil — USD/CHF</option>
+                <option value="AUDUSD">Forex stable — AUD/USD</option>
+                <option value="NZDUSD">Forex stable — NZD/USD</option>
+                <option value="USDCAD">Forex stable — USD/CAD</option>
+                <option value="EURUSD">Forex majeure — EUR/USD</option>
+                <option value="GBPUSD">Forex majeure — GBP/USD</option>
+                <option value="USDJPY">Forex majeure — USD/JPY</option>
                 <option value="R_10">Volatility 10 Index</option>
-                <option value="1HZ10V">Volatility 10 (1s)</option>
-                <option value="1HZ25V">Volatility 25 (1s)</option>
+                <option value="1HZ10V">Volatility 10 (1s) Index</option>
+                <option value="1HZ15V">Volatility 15 (1s) Index</option>
                 <option value="R_25">Volatility 25 Index</option>
+                <option value="1HZ25V">Volatility 25 (1s) Index</option>
+                <option value="1HZ30V">Volatility 30 (1s) Index</option>
                 <option value="R_50">Volatility 50 Index</option>
-                <option value="GainX 400">Weltrade GainX 400 (MT5)</option>
-                <option value="PainX 400">Weltrade PainX 400 (MT5)</option>
-                <option value="GainX 600">Weltrade GainX 600 (MT5)</option>
-                <option value="PainX 600">Weltrade PainX 600 (MT5)</option>
-                <option value="FX Vol 20">Weltrade FX Vol 20 (MT5)</option>
+                <option value="1HZ50V">Volatility 50 (1s) Index</option>
+                <option value="R_75">Volatility 75 Index</option>
+                <option value="1HZ75V">Volatility 75 (1s) Index</option>
+                <option value="1HZ90V">Volatility 90 (1s) Index</option>
+                <option value="R_100">Volatility 100 Index</option>
+                <option value="1HZ100V">Volatility 100 (1s) Index</option>
+                <option value="stpRNG">Step Index 100</option>
+                <option value="stpRNG2">Step Index 200</option>
+                <option value="stpRNG3">Step Index 300</option>
+                <option value="stpRNG4">Step Index 400</option>
+                <option value="stpRNG5">Step Index 500</option>
+                <option value="BOOM50">Boom 50 Index</option>
+                <option value="BOOM99">Boom 99 Index</option>
+                <option value="BOOM100">Boom 100 Index</option>
+                <option value="BOOM150N">Boom 150 Index</option>
+                <option value="BOOM200">Boom 200 Index</option>
+                <option value="BOOM300N">Boom 300 Index</option>
+                <option value="BOOM500">Boom 500 Index</option>
+                <option value="BOOM600">Boom 600 Index</option>
+                <option value="BOOM900">Boom 900 Index</option>
+                <option value="BOOM1000">Boom 1000 Index</option>
+                <option value="CRASH50">Crash 50 Index</option>
+                <option value="CRASH99">Crash 99 Index</option>
+                <option value="CRASH100">Crash 100 Index</option>
+                <option value="CRASH150N">Crash 150 Index</option>
+                <option value="CRASH200">Crash 200 Index</option>
+                <option value="CRASH300N">Crash 300 Index</option>
+                <option value="CRASH500">Crash 500 Index</option>
+                <option value="CRASH600">Crash 600 Index</option>
+                <option value="CRASH900">Crash 900 Index</option>
+                <option value="CRASH1000">Crash 1000 Index</option>
+                <option value="JD10">Jump 10 Index</option>
+                <option value="JD25">Jump 25 Index</option>
+                <option value="JD50">Jump 50 Index</option>
+                <option value="JD75">Jump 75 Index</option>
+                <option value="JD100">Jump 100 Index</option>
+                <option value="RB100">Range Break 100 Index</option>
+                <option value="RB200">Range Break 200 Index</option>
+                <option value="RDBULL">Bull Market Index</option>
+                <option value="RDBEAR">Bear Market Index</option>
+                <option value="WLDUSD">USD Basket</option>
+                <option value="WLDEUR">EUR Basket</option>
+                <option value="WLDGBP">GBP Basket</option>
+                <option value="WLDAUD">AUD Basket</option>
+                <option value="OTC_DJI">US30 — Wall Street 30</option>
+                <option value="OTC_NDX">NAS100 — US Tech 100</option>
+                <option value="OTC_SPC">US500 — US 500</option>
+                <option value="OTC_GDAXI">GER40 — Germany 40</option>
+                <option value="FX Vol 20">MT5 Weltrade — FX Vol 20</option>
+                <option value="GainX 400">MT5 Weltrade — GainX 400</option>
+                <option value="PainX 400">MT5 Weltrade — PainX 400</option>
               </datalist>
               <div class="chips">
-                <button type="button" class="chip" onclick="pickSym('XAUUSD','DERIV')">XAUUSD</button>
+                <button type="button" class="chip" style="border-color:var(--amber); color:#fde68a;" onclick="pickSym('XAUUSD','DERIV')">🥇 XAUUSD</button>
+                <button type="button" class="chip" onclick="pickSym('EURGBP','DERIV')">EURGBP</button>
+                <button type="button" class="chip" onclick="pickSym('EURCHF','DERIV')">EURCHF</button>
+                <button type="button" class="chip" onclick="pickSym('AUDNZD','DERIV')">AUDNZD</button>
                 <button type="button" class="chip" onclick="pickSym('EURUSD','DERIV')">EURUSD</button>
-                <button type="button" class="chip" onclick="pickSym('GBPUSD','DERIV')">GBPUSD</button>
-                <button type="button" class="chip" onclick="pickSym('R_75','DERIV')">R_75</button>
+                <button type="button" class="chip" onclick="pickSym('R_10','DERIV')">R_10</button>
                 <button type="button" class="chip" onclick="pickSym('1HZ10V','DERIV')">1HZ10V</button>
-                <button type="button" class="chip" onclick="pickSym('GainX 400','MT5')">GainX 400</button>
-                <button type="button" class="chip" onclick="pickSym('PainX 400','MT5')">PainX 400</button>
+                <button type="button" class="chip" onclick="pickSym('1HZ15V','DERIV')">1HZ15V</button>
+                <button type="button" class="chip" onclick="pickSym('stpRNG','DERIV')">Step 100</button>
+                <button type="button" class="chip" onclick="pickSym('R_75','DERIV')">R_75</button>
+                <button type="button" class="chip" onclick="pickSym('BOOM500','DERIV')">BOOM500</button>
+                <button type="button" class="chip" onclick="pickSym('CRASH500','DERIV')">CRASH500</button>
+                <button type="button" class="chip" onclick="pickSym('FX Vol 20','MT5')">FX Vol 20</button>
               </div>
             </div>
 
@@ -632,6 +829,19 @@
     function pickSym(sym, src) {
       document.getElementById('inp-symbol').value = sym;
       document.getElementById('inp-source').value = src;
+      const cat = document.getElementById('catalog-select');
+      if (cat) {
+        const key = `${sym}|${src}`;
+        cat.value = Array.from(cat.options).some(o => o.value === key) ? key : '';
+      }
+      onSymbolInput();
+    }
+
+    function onCatalogPick(sel) {
+      if (!sel.value) return;
+      const [sym, src] = sel.value.split('|');
+      document.getElementById('inp-symbol').value = sym;
+      document.getElementById('inp-source').value = src || 'DERIV';
       onSymbolInput();
     }
 
@@ -803,6 +1013,7 @@
       document.getElementById('inp-note').value = a.note || '';
 
       document.getElementById('symbol-group').style.opacity = '0.5';
+      document.getElementById('catalog-select').disabled = true;
       document.getElementById('inp-symbol').disabled = true;
       document.getElementById('inp-source').disabled = true;
       document.getElementById('already-row').style.display = 'none';
@@ -821,6 +1032,7 @@
     function cancelEdit() {
       document.getElementById('edit-id').value = '';
       document.getElementById('symbol-group').style.opacity = '1';
+      document.getElementById('catalog-select').disabled = false;
       document.getElementById('inp-symbol').disabled = false;
       document.getElementById('inp-source').disabled = false;
       document.getElementById('already-row').style.display = 'flex';
