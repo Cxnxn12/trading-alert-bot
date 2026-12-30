@@ -4,7 +4,9 @@ import json
 import logging
 import os
 import sqlite3
+import struct
 import time
+import zlib
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -574,12 +576,65 @@ async def on_price_tick(source: str, symbol: str, price: float, info: dict) -> N
                     await trigger_alert_event(alert, "SL", price)
 
 
+def _write_icon_png(path: Path, size: int) -> None:
+    rows = []
+    cx = cy = (size - 1) / 2.0
+    r_bg = size * 0.48
+    corner = size * 0.22
+    for y in range(size):
+        row = bytearray([0])
+        for x in range(size):
+            dx = max(abs(x - cx) - (r_bg - corner), 0.0)
+            dy = max(abs(y - cy) - (r_bg - corner), 0.0)
+            if dx * dx + dy * dy > corner * corner:
+                row.extend((0, 0, 0, 0))
+                continue
+            dist = ((x - cx) ** 2 + (y - cy) ** 2) ** 0.5 / (size * 0.5)
+            t = (x + y) / (2.0 * size)
+            r, g, b = int(15 + 25 * t), int(23 + 42 * t), int(45 + 110 * t)
+            if 0.56 <= dist <= 0.66:
+                r, g, b = 59, 130, 246
+            elif 0.34 <= dist <= 0.43:
+                r, g, b = 16, 185, 129
+            elif dist <= 0.17:
+                r, g, b = 245, 158, 11
+            elif (abs(x - cx) <= size * 0.022 and 0.22 <= dist <= 0.76) or (
+                abs(y - cy) <= size * 0.022 and 0.22 <= dist <= 0.76
+            ):
+                r, g, b = 147, 197, 253
+            row.extend((r, g, b, 255))
+        rows.append(bytes(row))
+
+    raw = b"".join(rows)
+
+    def _chunk(tag: bytes, data: bytes) -> bytes:
+        return (
+            struct.pack("!I", len(data))
+            + tag
+            + data
+            + struct.pack("!I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+        )
+
+    ihdr = struct.pack("!IIBBBBB", size, size, 8, 6, 0, 0, 0)
+    png = b"\x89PNG\r\n\x1a\n" + _chunk(b"IHDR", ihdr) + _chunk(b"IDAT", zlib.compress(raw, 9)) + _chunk(b"IEND", b"")
+    path.write_bytes(png)
+
+
+def ensure_pwa_icons() -> None:
+    STATIC_DIR.mkdir(parents=True, exist_ok=True)
+    for sz in (192, 512):
+        p = STATIC_DIR / f"icon-{sz}.png"
+        if not p.exists():
+            _write_icon_png(p, sz)
+
+
 # ---------------------------------------------------------------------------
 # Cycle de vie FastAPI
 # ---------------------------------------------------------------------------
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     global feeds
+    ensure_pwa_icons()
     init_db()
     feeds = PriceFeedManager(on_tick=on_price_tick)
     reload_active_cache()
@@ -598,6 +653,20 @@ async def index():
     if not target.exists():
         target = BASE_DIR / "index.html"
     return FileResponse(target)
+
+
+@app.get("/manifest.json")
+async def pwa_manifest():
+    return FileResponse(STATIC_DIR / "manifest.json", media_type="application/manifest+json")
+
+
+@app.get("/sw.js")
+async def pwa_service_worker():
+    return FileResponse(
+        STATIC_DIR / "sw.js",
+        media_type="application/javascript",
+        headers={"Service-Worker-Allowed": "/", "Cache-Control": "no-cache"},
+    )
 
 
 @app.api_route("/health", methods=["GET", "HEAD"])
