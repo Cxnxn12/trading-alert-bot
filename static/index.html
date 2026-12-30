@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Trading Alert Bot — Entrée • TP • SL</title>
+  <title>Trading Alert Bot — Entrée • Confirmation • TP • SL</title>
   <style>
     :root {
       --bg: #0b0f19;
@@ -27,7 +27,6 @@
     }
     .container { max-width: 1280px; margin: 0 auto; }
 
-    /* Header */
     header {
       display: flex;
       flex-wrap: wrap;
@@ -69,10 +68,9 @@
     }
     .btn-sm:hover { border-color: var(--blue); background: #1f2b45; }
 
-    /* Layout Grid */
     .grid {
       display: grid;
-      grid-template-columns: 380px 1fr;
+      grid-template-columns: 390px 1fr;
       gap: 18px;
       align-items: start;
     }
@@ -92,9 +90,9 @@
       display: flex; align-items: center; justify-content: space-between;
     }
 
-    /* Formulaire */
     .form-group { margin-bottom: 12px; }
     label { display: block; font-size: 0.78rem; color: var(--muted); margin-bottom: 5px; font-weight: 600; }
+    .opt-tag { font-weight: 400; color: #64748b; font-size: 0.73rem; }
     input[type="text"], input[type="number"], select {
       width: 100%; padding: 10px 12px; border-radius: 9px;
       background: #0d1322; border: 1px solid var(--border);
@@ -117,10 +115,13 @@
     }
     .live-quote-val { font-weight: 700; color: #60a5fa; font-family: Consolas, monospace; font-size: 0.95rem; }
 
-    .dir-switch { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 12px; }
+    .dir-switch { display: grid; grid-template-columns: 1.15fr 1fr 1fr; gap: 7px; margin-bottom: 12px; }
     .dir-btn {
-      padding: 10px; border-radius: 9px; font-size: 0.9rem;
+      padding: 9px 6px; border-radius: 9px; font-size: 0.82rem;
       background: #0d1322; border: 1px solid var(--border); color: var(--muted);
+    }
+    .dir-btn.active-poi {
+      background: rgba(245, 158, 11, 0.16); border-color: var(--amber); color: #fbbf24;
     }
     .dir-btn.active-buy {
       background: rgba(16, 185, 129, 0.16); border-color: var(--green); color: #34d399;
@@ -135,9 +136,9 @@
     .inp-sl { border-left: 3px solid var(--red) !important; }
 
     .rr-preview {
-      display: flex; justify-content: space-between; align-items: center;
-      padding: 8px 12px; border-radius: 8px; background: var(--panel-2);
-      font-size: 0.8rem; color: var(--muted); margin: 10px 0 12px;
+      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 6px;
+      padding: 9px 12px; border-radius: 8px; background: var(--panel-2);
+      font-size: 0.79rem; color: var(--muted); margin: 8px 0 12px;
     }
     .rr-preview strong { color: var(--text); }
 
@@ -154,7 +155,6 @@
     }
     .btn-primary:hover { filter: brightness(1.08); }
 
-    /* Cartes d'alertes surveillées */
     .tabs { display: flex; gap: 8px; margin-bottom: 12px; }
     .tab-btn {
       padding: 6px 13px; border-radius: 8px; font-size: 0.8rem;
@@ -174,19 +174,25 @@
       border-radius: 12px; padding: 14px 16px; position: relative;
       transition: border-color 0.2s;
     }
+    .trade-card.status-ENTRY_HIT {
+      border-color: var(--amber);
+      box-shadow: 0 0 18px rgba(245, 158, 11, 0.16);
+    }
     .trade-card.status-IN_TRADE { border-color: rgba(59, 130, 246, 0.65); }
     .trade-card.status-TP_HIT { border-color: rgba(16, 185, 129, 0.6); opacity: 0.88; }
     .trade-card.status-SL_HIT { border-color: rgba(239, 68, 68, 0.6); opacity: 0.88; }
+    .trade-card.status-DONE_ENTRY { opacity: 0.8; }
 
     .tc-top {
       display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
       gap: 8px; margin-bottom: 10px;
     }
-    .tc-sym { display: flex; align-items: center; gap: 8px; }
+    .tc-sym { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
     .tc-sym h3 { font-size: 1.05rem; font-weight: 700; }
     .badge {
       padding: 3px 8px; border-radius: 6px; font-size: 0.72rem; font-weight: 700;
     }
+    .badge-poi { background: rgba(245, 158, 11, 0.18); color: #fbbf24; }
     .badge-buy { background: rgba(16, 185, 129, 0.18); color: #34d399; }
     .badge-sell { background: rgba(239, 68, 68, 0.18); color: #f87171; }
     .badge-src { background: #0d1322; color: var(--muted); border: 1px solid var(--border); }
@@ -195,9 +201,11 @@
       padding: 4px 10px; border-radius: 999px; font-size: 0.75rem; font-weight: 700;
     }
     .st-WAITING_ENTRY { background: rgba(245, 158, 11, 0.16); color: #fbbf24; }
+    .st-ENTRY_HIT { background: rgba(245, 158, 11, 0.28); color: #fde68a; border: 1px solid var(--amber); }
     .st-IN_TRADE { background: rgba(59, 130, 246, 0.2); color: #60a5fa; }
     .st-TP_HIT { background: rgba(16, 185, 129, 0.2); color: #34d399; }
     .st-SL_HIT { background: rgba(239, 68, 68, 0.2); color: #f87171; }
+    .st-DONE_ENTRY { background: rgba(148, 163, 184, 0.18); color: #cbd5e1; }
 
     .tc-prices {
       display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px;
@@ -212,15 +220,18 @@
     .c-entry { color: #60a5fa; }
     .c-tp { color: #34d399; }
     .c-sl { color: #f87171; }
+    .c-wait { color: #64748b; font-size: 0.8rem !important; font-family: inherit !important; }
 
     .flash-up { color: #34d399 !important; }
     .flash-down { color: #f87171 !important; }
 
-    /* Jauge SL -> Entrée -> TP */
     .gauge-wrap { margin-bottom: 10px; }
     .gauge-track {
       position: relative; height: 8px; border-radius: 99px;
       background: linear-gradient(90deg, rgba(239,68,68,0.35) 0%, rgba(59,130,246,0.35) 50%, rgba(16,185,129,0.35) 100%);
+    }
+    .gauge-track.poi-track {
+      background: linear-gradient(90deg, rgba(59,130,246,0.22) 0%, rgba(245,158,11,0.5) 100%);
     }
     .gauge-entry-mark {
       position: absolute; top: -3px; width: 3px; height: 14px;
@@ -232,7 +243,7 @@
       transform: translateX(-50%); transition: left 0.25s ease;
     }
     .gauge-labels {
-      display: flex; justify-content: space-between; font-size: 0.7rem;
+      display: flex; justify-content: space-between; font-size: 0.72rem;
       color: var(--muted); margin-top: 4px;
     }
 
@@ -240,26 +251,28 @@
       display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px;
       font-size: 0.77rem; color: var(--muted);
     }
-    .tc-actions { display: flex; gap: 6px; }
+    .tc-actions { display: flex; flex-wrap: wrap; gap: 6px; }
     .btn-xs {
       padding: 5px 9px; font-size: 0.74rem; border-radius: 7px;
       background: #101729; color: var(--muted); border: 1px solid var(--border);
     }
     .btn-xs:hover { color: var(--text); border-color: var(--blue); }
+    .btn-xs.highlight {
+      background: rgba(245, 158, 11, 0.18); color: #fbbf24; border-color: var(--amber);
+    }
+    .btn-xs.highlight:hover { background: rgba(245, 158, 11, 0.3); color: #fff; }
     .btn-xs.danger:hover { color: #f87171; border-color: var(--red); }
 
-    /* Journal des événements */
     .event-list { max-height: 270px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
     .event-item {
       display: flex; justify-content: space-between; align-items: center; gap: 10px;
-      padding: 9px 12px; border-radius: 9px; background: #0e1526; border-left: 4px solid var(--blue);
+      padding: 9px 12px; border-radius: 9px; background: #0e1526; border-left: 4px solid var(--amber);
       font-size: 0.82rem;
     }
     .event-item.ev-TP { border-left-color: var(--green); }
     .event-item.ev-SL { border-left-color: var(--red); }
     .event-time { font-size: 0.72rem; color: var(--muted); white-space: nowrap; }
 
-    /* Bannière Popup Alerte */
     #toast-container {
       position: fixed; top: 18px; right: 18px; z-index: 9999;
       display: flex; flex-direction: column; gap: 10px; max-width: 390px;
@@ -270,7 +283,7 @@
       border: 1px solid rgba(255,255,255,0.2);
       animation: slideIn 0.25s ease-out;
     }
-    .toast-ENTRY { background: linear-gradient(135deg, #1d4ed8, #2563eb); }
+    .toast-ENTRY { background: linear-gradient(135deg, #d97706, #2563eb); }
     .toast-TP { background: linear-gradient(135deg, #047857, #10b981); }
     .toast-SL { background: linear-gradient(135deg, #b91c1c, #ef4444); }
     .alert-toast h4 { font-size: 0.98rem; margin-bottom: 4px; }
@@ -300,7 +313,7 @@
         <div class="brand-icon">🎯</div>
         <div>
           <h1>Trading Alert Bot</h1>
-          <p>Surveillance automatique Entrée • Take Profit • Stop Loss</p>
+          <p>Alerte Zone d'Entrée (Confirmation) • Take Profit • Stop Loss</p>
         </div>
       </div>
       <div class="status-bar">
@@ -328,7 +341,7 @@
       <div>
         <div class="card">
           <div class="card-title">
-            <span id="form-mode-title">➕ Nouvelle Alerte Trade</span>
+            <span id="form-mode-title">➕ Nouvelle Alerte</span>
             <button class="btn-xs" id="btn-cancel-edit" style="display:none;" onclick="cancelEdit()">Annuler modif</button>
           </div>
 
@@ -382,45 +395,46 @@
             </div>
 
             <div class="form-group" id="dir-group">
-              <label>Sens du trade</label>
+              <label>Mode / Sens attendu</label>
               <div class="dir-switch">
-                <button type="button" id="btn-buy" class="dir-btn active-buy" onclick="setDirection('BUY')">🟢 BUY (Achat)</button>
-                <button type="button" id="btn-sell" class="dir-btn" onclick="setDirection('SELL')">🔴 SELL (Vente)</button>
+                <button type="button" id="btn-poi" class="dir-btn active-poi" onclick="setDirection('POI')">👀 Zone seule</button>
+                <button type="button" id="btn-buy" class="dir-btn" onclick="setDirection('BUY')">🟢 BUY</button>
+                <button type="button" id="btn-sell" class="dir-btn" onclick="setDirection('SELL')">🔴 SELL</button>
               </div>
             </div>
 
             <div class="form-group">
-              <label>🎯 Niveau d'Entrée</label>
-              <input type="number" step="any" id="inp-entry" class="inp-entry" placeholder="Prix d'entrée attendu" required oninput="updateRR()" />
+              <label>🎯 Niveau d'Entrée / Zone à surveiller</label>
+              <input type="number" step="any" id="inp-entry" class="inp-entry" placeholder="Prix où tu attends la confirmation" required oninput="updateRR()" />
             </div>
 
             <div class="levels-grid">
               <div class="form-group">
-                <label>✅ Take Profit (TP)</label>
-                <input type="number" step="any" id="inp-tp" class="inp-tp" placeholder="Niveau TP" required oninput="updateRR()" />
+                <label>✅ Take Profit <span class="opt-tag">(optionnel)</span></label>
+                <input type="number" step="any" id="inp-tp" class="inp-tp" placeholder="Vide = Entrée seule" oninput="updateRR()" />
               </div>
               <div class="form-group">
-                <label>🛑 Stop Loss (SL)</label>
-                <input type="number" step="any" id="inp-sl" class="inp-sl" placeholder="Niveau SL" required oninput="updateRR()" />
+                <label>🛑 Stop Loss <span class="opt-tag">(optionnel)</span></label>
+                <input type="number" step="any" id="inp-sl" class="inp-sl" placeholder="Vide = Entrée seule" oninput="updateRR()" />
               </div>
             </div>
 
             <div class="rr-preview">
-              <span>Ratio Risque/Gain : <strong id="rr-val">—</strong></span>
-              <span id="rr-hint">Saisis Entrée, TP et SL</span>
+              <span id="rr-label">Mode : <strong id="rr-val">👀 Entrée seule (Confirmation)</strong></span>
+              <span id="rr-hint">Laisse TP & SL vides pour juste guetter le niveau</span>
             </div>
 
             <div class="form-group">
-              <label>📝 Note (optionnel)</label>
-              <input type="text" id="inp-note" placeholder="Ex: OB H1 + FVG, Confirmation M15..." />
+              <label>📝 Note <span class="opt-tag">(optionnel)</span></label>
+              <input type="text" id="inp-note" placeholder="Ex: Attendre CHoCH M5 sur cet OB H4..." />
             </div>
 
             <label class="check-row" id="already-row">
-              <input type="checkbox" id="inp-already" />
-              <span>Je suis déjà en position (alerter TP & SL directement)</span>
+              <input type="checkbox" id="inp-already" onchange="updateRR()" />
+              <span>Je suis déjà entré en position (surveiller TP / SL directement)</span>
             </label>
 
-            <button type="submit" class="btn-primary" id="btn-submit">🚀 Activer la surveillance</button>
+            <button type="submit" class="btn-primary" id="btn-submit">🚀 Activer l'alerte</button>
           </form>
         </div>
 
@@ -428,7 +442,7 @@
         <div class="card">
           <div class="card-title">⚙️ Notifications Discord & Pont MT5</div>
           <div class="form-group">
-            <label>Webhook Discord (reçoit Entrée, TP et SL)</label>
+            <label>Webhook Discord (reçoit Zone d'Entrée, TP et SL)</label>
             <input type="text" id="inp-webhook" placeholder="https://discord.com/api/webhooks/..." />
           </div>
           <label class="check-row">
@@ -444,9 +458,9 @@
           <details style="margin-top:12px;">
             <summary>🔌 Comment relier MetaTrader 5 (Weltrade / Broker) ?</summary>
             <div class="help-box">
-              1. Dans MT5 : <b>Outils &gt; Options &gt; Experts</b>, coche <i>Autoriser WebRequest</i> et ajoute <code>http://127.0.0.1:8055</code><br/>
-              2. Copie le fichier <code>Trading_Alert_MT5_Bridge.mq5</code> dans le dossier <b>MQL5/Experts</b> de ton MT5, compile-le (F7) et glisse-le sur n'importe quel graphique.<br/>
-              3. Le voyant <b>MT5</b> en haut passera au vert (aucun ordre n'est exécuté, lecture seule des prix toutes les secondes).
+              1. Dans MT5 : <b>Outils &gt; Options &gt; Experts</b>, coche <i>Autoriser WebRequest</i> et ajoute l'URL de ce bot.<br/>
+              2. Dans le panneau <b>Navigateur &gt; Experts</b> de MT5, glisse <code>Trading_Alert_MT5_Bridge</code> sur n'importe quel graphique.<br/>
+              3. Le voyant <b>MT5</b> en haut passera au vert (aucun ordre n'est exécuté).
             </div>
           </details>
         </div>
@@ -456,13 +470,13 @@
       <div>
         <div class="card">
           <div class="card-title">
-            <span>📡 Mes Trades sous surveillance</span>
+            <span>📡 Mes Niveaux & Trades sous surveillance</span>
             <button class="btn-xs" onclick="clearCompleted()">🧹 Effacer terminés</button>
           </div>
 
           <div class="tabs">
             <button class="tab-btn active" id="tab-active" onclick="setTab('active')">En cours (<span id="cnt-active">0</span>)</button>
-            <button class="tab-btn" id="tab-done" onclick="setTab('done')">Terminés TP/SL (<span id="cnt-done">0</span>)</button>
+            <button class="tab-btn" id="tab-done" onclick="setTab('done')">Terminés (<span id="cnt-done">0</span>)</button>
             <button class="tab-btn" id="tab-all" onclick="setTab('all')">Tous (<span id="cnt-all">0</span>)</button>
           </div>
 
@@ -482,7 +496,7 @@
 
   <script>
     let state = { alerts: [], events: [], prices: {}, status: {}, settings: {} };
-    let currentDir = 'BUY';
+    let currentDir = 'POI';
     let currentTab = 'active';
     let soundMuted = false;
     let audioCtx = null;
@@ -535,7 +549,7 @@
       const notes =
         type === 'TP' ? [523.25, 659.25, 783.99, 1046.5] :
         type === 'SL' ? [440, 349.23, 293.66] :
-                        [587.33, 880, 587.33, 880]; // ENTRY
+                        [587.33, 880, 587.33, 880]; // ENTRY / POI
 
       notes.forEach((freq, idx) => {
         const osc = audioCtx.createOscillator();
@@ -560,7 +574,7 @@
       soundMuted = false;
       document.getElementById('btn-sound-toggle').textContent = '🔊 Son ON';
       playChime('ENTRY');
-      showToast('ENTRY', '🎵 Son d\'alerte actif', 'Tu entendras cette sonnerie dès que l\'Entrée, le TP ou le SL est touché.');
+      showToast('ENTRY', '🎵 Son d\'alerte actif', 'Tu entendras cette sonnerie dès que ton niveau d\'Entrée, TP ou SL est touché.');
     }
 
     async function enableBrowserNotif() {
@@ -568,7 +582,7 @@
       const perm = await Notification.requestPermission();
       updateNotifBtn();
       if (perm === 'granted') {
-        new Notification('Trading Alert Bot', { body: 'Notifications Windows/Navigateur activées !' });
+        new Notification('Trading Alert Bot', { body: 'Notifications activées !' });
       }
     }
 
@@ -582,7 +596,7 @@
     }
 
     function fmtPrice(v) {
-      if (v === null || v === undefined || isNaN(v)) return '—';
+      if (v === null || v === undefined || v === '' || isNaN(v)) return '—';
       const n = Number(v);
       const a = Math.abs(n);
       if (a === 0) return '0';
@@ -591,17 +605,25 @@
       return n.toFixed(2);
     }
 
+    function parseOptionalFloat(id) {
+      const raw = document.getElementById(id).value.trim();
+      if (!raw) return null;
+      const val = parseFloat(raw);
+      return isNaN(val) ? null : val;
+    }
+
     function showToast(type, title, body) {
       const box = document.getElementById('toast-container');
       const div = document.createElement('div');
       div.className = `alert-toast toast-${type}`;
       div.innerHTML = `<h4>${title}</h4><p>${body}</p>`;
       box.prepend(div);
-      setTimeout(() => { div.remove(); }, 9000);
+      setTimeout(() => { div.remove(); }, 9500);
     }
 
     function setDirection(dir) {
       currentDir = dir;
+      document.getElementById('btn-poi').className = 'dir-btn' + (dir === 'POI' ? ' active-poi' : '');
       document.getElementById('btn-buy').className = 'dir-btn' + (dir === 'BUY' ? ' active-buy' : '');
       document.getElementById('btn-sell').className = 'dir-btn' + (dir === 'SELL' ? ' active-sell' : '');
       updateRR();
@@ -650,48 +672,78 @@
     }
 
     function updateRR() {
-      const entry = parseFloat(document.getElementById('inp-entry').value);
-      const tp = parseFloat(document.getElementById('inp-tp').value);
-      const sl = parseFloat(document.getElementById('inp-sl').value);
+      const entry = parseOptionalFloat('inp-entry');
+      const tp = parseOptionalFloat('inp-tp');
+      const sl = parseOptionalFloat('inp-sl');
+      const already = document.getElementById('inp-already').checked;
       const rrEl = document.getElementById('rr-val');
       const hintEl = document.getElementById('rr-hint');
 
-      if (isNaN(entry) || isNaN(tp) || isNaN(sl) || entry <= 0) {
+      // Mode Entrée seule (aucun TP ni SL)
+      if (tp === null && sl === null) {
+        if (already) {
+          rrEl.textContent = '⚠️ TP ou SL requis';
+          hintEl.textContent = 'Ajoute un TP ou un SL si tu es déjà en position';
+          hintEl.style.color = 'var(--red)';
+        } else {
+          rrEl.textContent = '👀 Entrée seule (Confirmation)';
+          hintEl.textContent = entry ? `Alerte dès que le prix touche ${fmtPrice(entry)}` : 'Tu pourras ajouter TP & SL après ta confirmation';
+          hintEl.style.color = '#fbbf24';
+        }
+        return;
+      }
+
+      if (!entry || entry <= 0) {
         rrEl.textContent = '—';
-        hintEl.textContent = 'Saisis Entrée, TP et SL';
+        hintEl.textContent = 'Indique d\'abord le niveau d\'Entrée';
         hintEl.style.color = 'var(--muted)';
         return;
       }
 
-      // Auto-détection douce BUY / SELL si cohérent
-      if (tp > entry && sl < entry && currentDir !== 'BUY' && !document.getElementById('edit-id').value) {
-        setDirection('BUY');
-        return;
-      }
-      if (tp < entry && sl > entry && currentDir !== 'SELL' && !document.getElementById('edit-id').value) {
-        setDirection('SELL');
-        return;
-      }
-
-      if (currentDir === 'BUY' && (tp <= entry || sl >= entry)) {
-        rrEl.textContent = '⚠️ Invalide';
-        hintEl.textContent = 'BUY : il faut SL < Entrée < TP';
-        hintEl.style.color = 'var(--red)';
-        return;
-      }
-      if (currentDir === 'SELL' && (tp >= entry || sl <= entry)) {
-        rrEl.textContent = '⚠️ Invalide';
-        hintEl.textContent = 'SELL : il faut TP < Entrée < SL';
-        hintEl.style.color = 'var(--red)';
-        return;
+      // Auto-bascule depuis Zone seule vers BUY / SELL dès qu'on saisit un TP ou SL cohérent
+      if (currentDir === 'POI') {
+        if ((tp !== null && tp > entry) || (tp === null && sl !== null && sl < entry)) {
+          setDirection('BUY');
+          return;
+        }
+        if ((tp !== null && tp < entry) || (tp === null && sl !== null && sl > entry)) {
+          setDirection('SELL');
+          return;
+        }
       }
 
-      const risk = Math.abs(entry - sl);
-      const reward = Math.abs(tp - entry);
-      const rr = risk > 0 ? (reward / risk).toFixed(2) : '0';
-      rrEl.textContent = `1 : ${rr}`;
-      hintEl.textContent = `Gain +${fmtPrice(reward)} / Risque -${fmtPrice(risk)}`;
-      hintEl.style.color = 'var(--green)';
+      if (currentDir === 'BUY') {
+        if ((tp !== null && tp <= entry) || (sl !== null && sl >= entry)) {
+          rrEl.textContent = '⚠️ Niveaux incohérents';
+          hintEl.textContent = 'En BUY : SL < Entrée < TP';
+          hintEl.style.color = 'var(--red)';
+          return;
+        }
+      } else if (currentDir === 'SELL') {
+        if ((tp !== null && tp >= entry) || (sl !== null && sl <= entry)) {
+          rrEl.textContent = '⚠️ Niveaux incohérents';
+          hintEl.textContent = 'En SELL : TP < Entrée < SL';
+          hintEl.style.color = 'var(--red)';
+          return;
+        }
+      }
+
+      if (tp !== null && sl !== null) {
+        const risk = Math.abs(entry - sl);
+        const reward = Math.abs(tp - entry);
+        const rr = risk > 0 ? (reward / risk).toFixed(2) : '0';
+        rrEl.textContent = `R:R 1 : ${rr}`;
+        hintEl.textContent = `Gain +${fmtPrice(reward)} / Risque -${fmtPrice(risk)}`;
+        hintEl.style.color = 'var(--green)';
+      } else if (tp !== null) {
+        rrEl.textContent = 'Entrée + TP';
+        hintEl.textContent = `SL laissé libre`;
+        hintEl.style.color = 'var(--green)';
+      } else {
+        rrEl.textContent = 'Entrée + SL';
+        hintEl.textContent = `TP laissé libre`;
+        hintEl.style.color = 'var(--green)';
+      }
     }
 
     async function submitAlert(e) {
@@ -703,8 +755,8 @@
         source: document.getElementById('inp-source').value,
         direction: currentDir,
         entry: parseFloat(document.getElementById('inp-entry').value),
-        tp: parseFloat(document.getElementById('inp-tp').value),
-        sl: parseFloat(document.getElementById('inp-sl').value),
+        tp: parseOptionalFloat('inp-tp'),
+        sl: parseOptionalFloat('inp-sl'),
         note: document.getElementById('inp-note').value.trim(),
         already_in_trade: document.getElementById('inp-already').checked,
       };
@@ -733,31 +785,37 @@
       document.getElementById('inp-sl').value = '';
       document.getElementById('inp-note').value = '';
       document.getElementById('inp-already').checked = false;
+      setDirection('POI');
       updateRR();
       await loadState();
     }
 
-    function startEdit(id) {
+    function startEdit(id, focusTp = false) {
       const a = state.alerts.find(x => x.id === id);
       if (!a) return;
       document.getElementById('edit-id').value = a.id;
       document.getElementById('inp-symbol').value = a.display_symbol;
       document.getElementById('inp-source').value = a.source;
-      setDirection(a.direction);
+      setDirection(a.direction || 'POI');
       document.getElementById('inp-entry').value = a.entry;
-      document.getElementById('inp-tp').value = a.tp;
-      document.getElementById('inp-sl').value = a.sl;
+      document.getElementById('inp-tp').value = a.tp !== null && a.tp !== undefined ? a.tp : '';
+      document.getElementById('inp-sl').value = a.sl !== null && a.sl !== undefined ? a.sl : '';
       document.getElementById('inp-note').value = a.note || '';
 
       document.getElementById('symbol-group').style.opacity = '0.5';
       document.getElementById('inp-symbol').disabled = true;
       document.getElementById('inp-source').disabled = true;
       document.getElementById('already-row').style.display = 'none';
-      document.getElementById('form-mode-title').textContent = `✏️ Modifier Alerte #${a.id} (${a.display_symbol})`;
-      document.getElementById('btn-submit').textContent = '💾 Enregistrer les nouveaux niveaux';
+      document.getElementById('form-mode-title').textContent =
+        focusTp ? `🎯 Confirmation validée : ajoute TP & SL (${a.display_symbol})` : `✏️ Modifier Alerte #${a.id} (${a.display_symbol})`;
+      document.getElementById('btn-submit').textContent =
+        focusTp ? '⚡ Activer la surveillance TP & SL' : '💾 Enregistrer les modifications';
       document.getElementById('btn-cancel-edit').style.display = 'inline-block';
       updateRR();
       window.scrollTo({ top: 0, behavior: 'smooth' });
+      if (focusTp) {
+        setTimeout(() => document.getElementById('inp-tp').focus(), 250);
+      }
     }
 
     function cancelEdit() {
@@ -766,13 +824,19 @@
       document.getElementById('inp-symbol').disabled = false;
       document.getElementById('inp-source').disabled = false;
       document.getElementById('already-row').style.display = 'flex';
-      document.getElementById('form-mode-title').textContent = '➕ Nouvelle Alerte Trade';
-      document.getElementById('btn-submit').textContent = '🚀 Activer la surveillance';
+      document.getElementById('form-mode-title').textContent = '➕ Nouvelle Alerte';
+      document.getElementById('btn-submit').textContent = '🚀 Activer l\'alerte';
       document.getElementById('btn-cancel-edit').style.display = 'none';
     }
 
     async function deleteAlert(id) {
       const r = await fetch(`/api/alerts/${id}`, { method: 'DELETE', headers: apiHeaders() });
+      if (r.status === 401) return promptPin();
+      await loadState();
+    }
+
+    async function archiveAlert(id) {
+      const r = await fetch(`/api/alerts/${id}/archive`, { method: 'POST', headers: apiHeaders() });
       if (r.status === 401) return promptPin();
       await loadState();
     }
@@ -786,6 +850,11 @@
     async function markEntered(id) {
       const r = await fetch(`/api/alerts/${id}/mark-entered`, { method: 'POST', headers: apiHeaders() });
       if (r.status === 401) return promptPin();
+      if (!r.ok) {
+        const d = await r.json().catch(() => ({}));
+        alert(d.detail || 'Ajoute d\'abord un TP ou un SL');
+        return;
+      }
       await loadState();
     }
 
@@ -846,56 +915,96 @@
       renderAlerts();
     }
 
-    function statusLabel(st) {
-      if (st === 'WAITING_ENTRY') return '⏳ En attente d\'Entrée';
+    function statusLabel(a) {
+      const st = a.status;
+      const entryOnly = (a.tp === null || a.tp === undefined) && (a.sl === null || a.sl === undefined);
+      if (st === 'WAITING_ENTRY') return entryOnly ? '👀 Attente Zone d\'Entrée' : '⏳ En attente d\'Entrée';
+      if (st === 'ENTRY_HIT') return '🔔 Zone atteinte — Guette confirmation !';
       if (st === 'IN_TRADE') return '⚡ En Position (TP / SL actifs)';
       if (st === 'TP_HIT') return '✅ TP Touché';
       if (st === 'SL_HIT') return '🛑 SL Touché';
+      if (st === 'DONE_ENTRY') return '✓ Zone traitée';
       return st;
     }
 
     function computeGauge(a, live) {
-      // Positionne SL à 0% et TP à 100%
-      const sl = a.sl, tp = a.tp, entry = a.entry;
-      const span = tp - sl;
-      if (span === 0) return { entryPct: 50, curPct: 50 };
       const clamp = v => Math.max(0, Math.min(100, v));
-      const entryPct = clamp(((entry - sl) / span) * 100);
-      const curPct = (live !== null && live !== undefined) ? clamp(((live - sl) / span) * 100) : entryPct;
-      return { entryPct, curPct };
+      const hasBoth = a.tp !== null && a.tp !== undefined && a.sl !== null && a.sl !== undefined;
+      if (hasBoth) {
+        const span = a.tp - a.sl;
+        if (span === 0) return { mode: 'full', entryPct: 50, curPct: 50 };
+        const entryPct = clamp(((a.entry - a.sl) / span) * 100);
+        const curPct = (live !== null && live !== undefined) ? clamp(((live - a.sl) / span) * 100) : entryPct;
+        return { mode: 'full', entryPct, curPct };
+      }
+      // Jauge de rapprochement vers l'Entrée quand TP/SL ne sont pas encore posés
+      const init = a.initial_price;
+      if (init && live !== null && live !== undefined && init !== a.entry) {
+        const totalDist = Math.abs(a.entry - init);
+        const remDist = Math.abs(a.entry - live);
+        const pct = clamp((1 - remDist / totalDist) * 100);
+        return { mode: 'poi', entryPct: 100, curPct: a.status === 'ENTRY_HIT' ? 100 : pct };
+      }
+      return { mode: 'poi', entryPct: 100, curPct: a.status === 'ENTRY_HIT' ? 100 : 15 };
     }
 
     function renderAlerts() {
-      const active = state.alerts.filter(a => a.status === 'WAITING_ENTRY' || a.status === 'IN_TRADE');
-      const done = state.alerts.filter(a => a.status === 'TP_HIT' || a.status === 'SL_HIT');
+      const activeStatuses = ['ENTRY_HIT', 'WAITING_ENTRY', 'IN_TRADE'];
+      const doneStatuses = ['TP_HIT', 'SL_HIT', 'DONE_ENTRY'];
+
+      // Mettre ENTRY_HIT tout en haut pour ne jamais rater une confirmation à guetter
+      const sorted = [...state.alerts].sort((a, b) => {
+        if (a.status === 'ENTRY_HIT' && b.status !== 'ENTRY_HIT') return -1;
+        if (b.status === 'ENTRY_HIT' && a.status !== 'ENTRY_HIT') return 1;
+        return b.id - a.id;
+      });
+
+      const active = sorted.filter(a => activeStatuses.includes(a.status));
+      const done = sorted.filter(a => doneStatuses.includes(a.status));
       document.getElementById('cnt-active').textContent = active.length;
       document.getElementById('cnt-done').textContent = done.length;
-      document.getElementById('cnt-all').textContent = state.alerts.length;
+      document.getElementById('cnt-all').textContent = sorted.length;
 
-      const list = currentTab === 'active' ? active : currentTab === 'done' ? done : state.alerts;
+      const list = currentTab === 'active' ? active : currentTab === 'done' ? done : sorted;
       const box = document.getElementById('alerts-container');
 
       if (!list.length) {
-        box.innerHTML = `<div class="empty-state">Aucune alerte dans cet onglet.<br/>Remplis tes niveaux <b>Entrée</b>, <b>TP</b> et <b>SL</b> à gauche pour démarrer la surveillance.</div>`;
+        box.innerHTML = `<div class="empty-state">Aucune alerte dans cet onglet.<br/>Tu peux mettre une <b>alerte Entrée seule</b> (pour guetter ta confirmation) ou ajouter un <b>TP / SL</b>.</div>`;
         return;
       }
 
       box.innerHTML = list.map(a => {
         const live = a.live_price ?? a.last_price;
+        const hasTp = a.tp !== null && a.tp !== undefined;
+        const hasSl = a.sl !== null && a.sl !== undefined;
+        const entryOnly = !hasTp && !hasSl;
         const g = computeGauge(a, live);
-        const risk = Math.abs(a.entry - a.sl);
-        const reward = Math.abs(a.tp - a.entry);
-        const rr = risk > 0 ? (reward / risk).toFixed(2) : '—';
+
+        let rrBadge = '';
+        if (hasTp && hasSl) {
+          const risk = Math.abs(a.entry - a.sl);
+          const reward = Math.abs(a.tp - a.entry);
+          const rr = risk > 0 ? (reward / risk).toFixed(2) : '—';
+          rrBadge = `<span class="badge badge-src">R:R 1:${rr}</span>`;
+        } else if (entryOnly) {
+          rrBadge = `<span class="badge badge-poi">Confirmation</span>`;
+        }
+
+        const dirCls = a.direction === 'BUY' ? 'badge-buy' : a.direction === 'SELL' ? 'badge-sell' : 'badge-poi';
+        const dirTxt = a.direction === 'POI' ? '👀 ZONE' : a.direction;
 
         let distInfo = '';
-        if (live !== null && live !== undefined) {
+        if (a.status === 'ENTRY_HIT') {
+          distInfo = `<b>🎯 Niveau atteint !</b> Regarde ton graphique et ajoute TP/SL si confirmé`;
+        } else if (live !== null && live !== undefined) {
           if (a.status === 'WAITING_ENTRY') {
             const d = Math.abs(live - a.entry);
             distInfo = `Distance avant Entrée : <b>${fmtPrice(d)}</b>`;
           } else if (a.status === 'IN_TRADE') {
-            const dTp = Math.abs(a.tp - live);
-            const dSl = Math.abs(live - a.sl);
-            distInfo = `Vers TP : <b>${fmtPrice(dTp)}</b> • Vers SL : <b>${fmtPrice(dSl)}</b>`;
+            const parts = [];
+            if (hasTp) parts.push(`Vers TP : <b>${fmtPrice(Math.abs(a.tp - live))}</b>`);
+            if (hasSl) parts.push(`Vers SL : <b>${fmtPrice(Math.abs(live - a.sl))}</b>`);
+            distInfo = parts.join(' • ');
           }
         } else {
           distInfo = a.source === 'MT5' ? 'En attente des cotations MT5...' : 'En attente du prochain tick...';
@@ -913,17 +1022,17 @@
             <div class="tc-top">
               <div class="tc-sym">
                 <h3>${a.display_symbol}</h3>
-                <span class="badge ${a.direction === 'BUY' ? 'badge-buy' : 'badge-sell'}">${a.direction}</span>
+                <span class="badge ${dirCls}">${dirTxt}</span>
                 <span class="badge badge-src">${a.source}</span>
-                <span class="badge badge-src">R:R 1:${rr}</span>
+                ${rrBadge}
               </div>
-              <span class="status-badge st-${a.status}">${statusLabel(a.status)}</span>
+              <span class="status-badge st-${a.status}">${statusLabel(a)}</span>
             </div>
 
             <div class="tc-prices">
               <div class="p-col">
                 <span>Prix en direct ${a.market_closed ? '(Pause)' : ''}</span>
-                <strong class="c-live ${flashCls}" id="live-p-${a.id}">${fmtPrice(live)}</strong>
+                <strong class="c-live ${flashCls}">${fmtPrice(live)}</strong>
               </div>
               <div class="p-col">
                 <span>🎯 Entrée</span>
@@ -931,32 +1040,35 @@
               </div>
               <div class="p-col">
                 <span>✅ Take Profit</span>
-                <strong class="c-tp">${fmtPrice(a.tp)}</strong>
+                <strong class="${hasTp ? 'c-tp' : 'c-wait'}">${hasTp ? fmtPrice(a.tp) : 'Après confirm.'}</strong>
               </div>
               <div class="p-col">
                 <span>🛑 Stop Loss</span>
-                <strong class="c-sl">${fmtPrice(a.sl)}</strong>
+                <strong class="${hasSl ? 'c-sl' : 'c-wait'}">${hasSl ? fmtPrice(a.sl) : 'Après confirm.'}</strong>
               </div>
             </div>
 
             <div class="gauge-wrap">
-              <div class="gauge-track">
+              <div class="gauge-track ${g.mode === 'poi' ? 'poi-track' : ''}">
                 <div class="gauge-entry-mark" style="left:${g.entryPct}%" title="Entrée"></div>
                 <div class="gauge-cursor" style="left:${g.curPct}%" title="Prix actuel"></div>
               </div>
               <div class="gauge-labels">
-                <span>🛑 SL ${fmtPrice(a.sl)}</span>
+                <span>${g.mode === 'full' ? `🛑 SL ${fmtPrice(a.sl)}` : 'Départ'}</span>
                 <span>${distInfo}</span>
-                <span>✅ TP ${fmtPrice(a.tp)}</span>
+                <span>${g.mode === 'full' ? `✅ TP ${fmtPrice(a.tp)}` : `🎯 Zone ${fmtPrice(a.entry)}`}</span>
               </div>
             </div>
 
             <div class="tc-footer">
               <div>${a.note ? `📝 <i>${a.note}</i> • ` : ''}Créé à ${a.created_at.slice(11, 16)}</div>
               <div class="tc-actions">
-                ${a.status === 'WAITING_ENTRY' ? `<button class="btn-xs" onclick="markEntered(${a.id})" title="Passer directement en surveillance TP/SL">⚡ Déjà entré</button>` : ''}
-                ${(a.status === 'WAITING_ENTRY' || a.status === 'IN_TRADE') ? `<button class="btn-xs" onclick="startEdit(${a.id})">✏️ Modifier</button>` : ''}
-                ${(a.status === 'TP_HIT' || a.status === 'SL_HIT') ? `<button class="btn-xs" onclick="rearmAlert(${a.id})">🔄 Réarmer</button>` : ''}
+                ${a.status === 'ENTRY_HIT' ? `<button class="btn-xs highlight" onclick="startEdit(${a.id}, true)">➕ Ajouter TP & SL</button>` : ''}
+                ${a.status === 'ENTRY_HIT' ? `<button class="btn-xs" onclick="archiveAlert(${a.id})">✓ Terminer</button>` : ''}
+                ${(a.status === 'WAITING_ENTRY' && !entryOnly) ? `<button class="btn-xs" onclick="markEntered(${a.id})" title="Passer directement en surveillance TP/SL">⚡ Déjà entré</button>` : ''}
+                ${(a.status === 'WAITING_ENTRY' && entryOnly) ? `<button class="btn-xs" onclick="startEdit(${a.id}, true)">➕ TP/SL</button>` : ''}
+                ${(a.status === 'WAITING_ENTRY' || a.status === 'IN_TRADE') ? `<button class="btn-xs" onclick="startEdit(${a.id}, false)">✏️ Modifier</button>` : ''}
+                ${(['TP_HIT', 'SL_HIT', 'ENTRY_HIT', 'DONE_ENTRY'].includes(a.status)) ? `<button class="btn-xs" onclick="rearmAlert(${a.id})">🔄 Réarmer</button>` : ''}
                 <button class="btn-xs danger" onclick="deleteAlert(${a.id})">🗑️</button>
               </div>
             </div>
@@ -1058,7 +1170,7 @@
           const e = data.event;
           playChime(e.event_type);
           const title =
-            e.event_type === 'ENTRY' ? `🎯 ENTRÉE TOUCHÉE — ${e.symbol}` :
+            e.event_type === 'ENTRY' ? `👀 NIVEAU ATTEINT — ${e.symbol}` :
             e.event_type === 'TP' ? `✅ TAKE PROFIT TOUCHÉ — ${e.symbol}` :
             `🛑 STOP LOSS TOUCHÉ — ${e.symbol}`;
           showToast(e.event_type, title, e.message);
@@ -1077,6 +1189,7 @@
     }
 
     updateNotifBtn();
+    updateRR();
     loadState(true);
     connectWS();
     setInterval(() => loadState(false), 15000);
