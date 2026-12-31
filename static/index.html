@@ -309,10 +309,84 @@
       background: #0d1322; padding: 10px 12px; border-radius: 8px; margin-top: 8px;
     }
     .help-box code { color: #93c5fd; }
+
+    /* Modale Authentification Multi-Utilisateurs & Admin */
+    .modal-backdrop {
+      position: fixed; inset: 0; z-index: 8000;
+      background: rgba(6, 10, 19, 0.84);
+      backdrop-filter: blur(7px);
+      display: none; place-items: center; padding: 16px;
+    }
+    .modal-backdrop.open { display: grid; }
+    .modal-card {
+      width: 100%; max-width: 430px;
+      background: var(--panel); border: 1px solid var(--border);
+      border-radius: 16px; padding: 22px;
+      box-shadow: 0 20px 50px rgba(0,0,0,0.65);
+    }
+    .modal-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 14px 0 16px; }
+    .m-tab {
+      padding: 9px; border-radius: 9px; font-size: 0.84rem;
+      background: #0d1322; color: var(--muted); border: 1px solid var(--border);
+    }
+    .m-tab.active { background: var(--blue); color: #fff; border-color: var(--blue); }
+    .user-table { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 0.82rem; }
+    .user-table th, .user-table td {
+      padding: 8px 6px; border-bottom: 1px solid var(--border); text-align: left;
+    }
+    .user-table th { color: var(--muted); font-size: 0.74rem; }
   </style>
 </head>
 <body>
   <div id="toast-container"></div>
+
+  <!-- MODALE CONNEXION / CRÉATION D'ESPACE PERSONNEL -->
+  <div id="auth-modal" class="modal-backdrop">
+    <div class="modal-card">
+      <div style="display:flex; align-items:center; gap:10px; margin-bottom:6px;">
+        <div class="brand-icon" style="width:36px; height:36px; font-size:18px;">👤</div>
+        <div>
+          <h2 style="font-size:1.08rem;">Mon Espace Personnel</h2>
+          <p style="font-size:0.78rem; color:var(--muted);">Chacun ses propres alertes, sonneries & Discord</p>
+        </div>
+      </div>
+
+      <div class="modal-tabs">
+        <button type="button" id="auth-tab-login" class="m-tab active" onclick="switchAuthMode('login')">🔑 Se connecter</button>
+        <button type="button" id="auth-tab-register" class="m-tab" onclick="switchAuthMode('register')">✨ Créer mon espace</button>
+      </div>
+
+      <form onsubmit="submitAuth(event)">
+        <div class="form-group">
+          <label id="lbl-auth-user">Ton Pseudo</label>
+          <input type="text" id="auth-username" placeholder="Ex: Akashi, Karim, Yassine..." required minlength="2" maxlength="24" autocomplete="username" />
+        </div>
+        <div class="form-group">
+          <label id="lbl-auth-pin">Ton Code PIN secret (4 chiffres ou plus)</label>
+          <input type="password" id="auth-pin" placeholder="••••" required minlength="4" maxlength="16" autocomplete="current-password" />
+        </div>
+        <div id="auth-error" style="color:var(--red); font-size:0.8rem; margin-bottom:10px; display:none;"></div>
+        <button type="submit" class="btn-primary" id="btn-auth-submit">🔑 Ouvrir mon espace</button>
+      </form>
+      <p style="font-size:0.74rem; color:var(--muted); margin-top:12px; text-align:center;">
+        🔒 Tes niveaux Entrée / TP / SL sont privés et invisibles pour les autres utilisateurs.
+      </p>
+    </div>
+  </div>
+
+  <!-- MODALE ADMIN (GESTION DES AMIS INSCRITS) -->
+  <div id="admin-modal" class="modal-backdrop">
+    <div class="modal-card" style="max-width:560px;">
+      <div class="card-title" style="margin-bottom:8px;">
+        <span>👑 Gestion des Utilisateurs (Admin)</span>
+        <button type="button" class="btn-xs" onclick="closeAdminModal()">Fermer ✕</button>
+      </div>
+      <p style="font-size:0.78rem; color:var(--muted); margin-bottom:8px;">
+        Liste des amis ayant créé leur espace sur ton serveur (tu peux réinitialiser leur PIN s'ils l'oublient).
+      </p>
+      <div id="admin-users-box" style="max-height:320px; overflow-y:auto;"></div>
+    </div>
+  </div>
 
   <div class="container">
     <header>
@@ -337,13 +411,13 @@
           <span>Cloud Supabase</span>
         </div>
         <button class="btn-sm" id="btn-install-pwa" style="border-color:var(--blue); background:rgba(59,130,246,0.16); color:#93c5fd;" onclick="installPWA()">📲 Installer l'App</button>
-        <button class="btn-sm" id="btn-pin" style="display:none;" onclick="promptPin()">🔒 Code PIN</button>
+        <button class="btn-sm" id="btn-admin" style="display:none; border-color:var(--amber); color:#fde68a;" onclick="openAdminModal()">👑 Admin</button>
+        <button class="btn-sm" id="btn-user-account" onclick="onAccountClick()">👤 Connexion</button>
         <button class="btn-sm" id="btn-sound-toggle" onclick="toggleMute()">🔊 Son ON</button>
         <button class="btn-sm" onclick="testSound()">🎵 Tester Son</button>
         <button class="btn-sm" id="btn-notif" onclick="enableBrowserNotif()">🔔 Notifs PC</button>
       </div>
     </header>
-
     <div class="grid">
       <!-- COLONNE GAUCHE : FORMULAIRE + DISCORD -->
       <div>
@@ -708,7 +782,9 @@
     let quoteTimer = null;
     let currentFormQuote = null;
     let prevLivePrices = {};
-    let adminPin = localStorage.getItem('alert_bot_pin') || '';
+    let authToken = localStorage.getItem('alert_bot_token') || '';
+    let authMode = 'login';
+    let wsConn = null;
     let deferredInstallPrompt = null;
     let swRegistration = null;
 
@@ -772,26 +848,138 @@
 
     function apiHeaders(extra = {}) {
       const h = { ...extra };
-      if (adminPin) h['X-Admin-Pin'] = adminPin;
+      if (authToken) h['X-Auth-Token'] = authToken;
       return h;
     }
 
-    async function promptPin() {
-      const val = prompt('Entre ton Code PIN administrateur :');
-      if (val === null) return;
-      const r = await fetch('/api/verify-pin', {
+    function openAuthModal(mode = 'login') {
+      switchAuthMode(mode);
+      document.getElementById('auth-modal').classList.add('open');
+      setTimeout(() => document.getElementById('auth-username').focus(), 100);
+    }
+
+    function switchAuthMode(mode) {
+      authMode = mode;
+      document.getElementById('auth-tab-login').className = 'm-tab' + (mode === 'login' ? ' active' : '');
+      document.getElementById('auth-tab-register').className = 'm-tab' + (mode === 'register' ? ' active' : '');
+      document.getElementById('btn-auth-submit').textContent =
+        mode === 'login' ? '🔑 Ouvrir mon espace' : '✨ Créer mon espace privé';
+      document.getElementById('auth-error').style.display = 'none';
+    }
+
+    async function submitAuth(e) {
+      e.preventDefault();
+      ensureAudio();
+      const username = document.getElementById('auth-username').value.trim();
+      const pin = document.getElementById('auth-pin').value.trim();
+      const errEl = document.getElementById('auth-error');
+      errEl.style.display = 'none';
+
+      const url = authMode === 'login' ? '/api/auth/login' : '/api/auth/register';
+      const r = await fetch(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ pin: val.trim() }),
+        body: JSON.stringify({ username, pin }),
+      });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) {
+        errEl.textContent = d.detail || 'Erreur de connexion';
+        errEl.style.display = 'block';
+        return;
+      }
+
+      authToken = d.token;
+      localStorage.setItem('alert_bot_token', authToken);
+      document.getElementById('auth-pin').value = '';
+      document.getElementById('auth-modal').classList.remove('open');
+      if (wsConn && wsConn.readyState === WebSocket.OPEN) {
+        wsConn.send(JSON.stringify({ type: 'auth', token: authToken }));
+      }
+      showToast('TP', `👋 Bienvenue ${d.user.display_name} !`, 'Tu es dans ton espace d\'alertes personnel.');
+      await loadState(true);
+    }
+
+    function onAccountClick() {
+      if (!state.authenticated) {
+        openAuthModal('login');
+        return;
+      }
+      if (confirm(`Connecté en tant que "${state.user.display_name}".\nVeux-tu te déconnecter / changer de compte ?`)) {
+        authToken = '';
+        localStorage.removeItem('alert_bot_token');
+        if (wsConn && wsConn.readyState === WebSocket.OPEN) {
+          wsConn.send(JSON.stringify({ type: 'auth', token: '' }));
+        }
+        loadState(true);
+      }
+    }
+
+    async function openAdminModal() {
+      document.getElementById('admin-modal').classList.add('open');
+      await refreshAdminUsers();
+    }
+
+    function closeAdminModal() {
+      document.getElementById('admin-modal').classList.remove('open');
+    }
+
+    async function refreshAdminUsers() {
+      const box = document.getElementById('admin-users-box');
+      box.innerHTML = 'Chargement...';
+      const r = await fetch('/api/admin/users', { headers: apiHeaders() });
+      if (!r.ok) { box.innerHTML = 'Accès refusé'; return; }
+      const d = await r.json();
+      box.innerHTML = `
+        <table class="user-table">
+          <thead>
+            <tr>
+              <th>Pseudo</th>
+              <th>Alertes actives</th>
+              <th>Discord</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${d.users.map(u => `
+              <tr>
+                <td><strong>${u.display_name}</strong> ${u.is_admin ? '👑' : ''}</td>
+                <td>${u.active_alerts} / ${u.total_alerts}</td>
+                <td>${u.has_discord ? '✅ Oui' : '—'}</td>
+                <td>
+                  <button class="btn-xs" onclick="adminResetPin(${u.id}, '${u.display_name.replace(/'/g, "\\'")}')">🔑 Reset PIN</button>
+                  ${!u.is_admin ? `<button class="btn-xs danger" onclick="adminDeleteUser(${u.id}, '${u.display_name.replace(/'/g, "\\'")}')">🗑️</button>` : ''}
+                </td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+      `;
+    }
+
+    async function adminResetPin(uid, name) {
+      const np = prompt(`Nouveau Code PIN (4+ caractères) pour ${name} :`, '1234');
+      if (!np || np.trim().length < 4) return;
+      const r = await fetch(`/api/admin/users/${uid}/reset-pin`, {
+        method: 'POST',
+        headers: apiHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ new_pin: np.trim() }),
       });
       if (r.ok) {
-        adminPin = val.trim();
-        localStorage.setItem('alert_bot_pin', adminPin);
-        showToast('TP', '🔓 Accès déverrouillé', 'Code PIN enregistré sur cet appareil.');
-        await loadState(true);
-      } else {
-        alert('Code PIN incorrect !');
+        showToast('TP', '🔑 PIN mis à jour', `Le nouveau PIN de ${name} est actif.`);
+        refreshAdminUsers();
       }
+    }
+
+    async function adminDeleteUser(uid, name) {
+      if (!confirm(`Supprimer le compte de "${name}" et toutes ses alertes ?`)) return;
+      const r = await fetch(`/api/admin/users/${uid}`, { method: 'DELETE', headers: apiHeaders() });
+      if (r.ok) {
+        refreshAdminUsers();
+      }
+    }
+
+    function promptPin() {
+      openAuthModal('login');
     }
 
     function ensureAudio() {
@@ -1067,7 +1255,6 @@
       updateRR();
       await loadState();
     }
-
     function startEdit(id, focusTp = false) {
       const a = state.alerts.find(x => x.id === id);
       if (!a) return;
@@ -1399,13 +1586,16 @@
       const cloudPill = document.getElementById('pill-cloud');
       cloudPill.style.display = st.supabase_enabled ? 'inline-flex' : 'none';
 
-      const pinBtn = document.getElementById('btn-pin');
-      if (state.auth && state.auth.pin_required) {
-        pinBtn.style.display = 'inline-block';
-        pinBtn.textContent = state.auth.unlocked ? '🔓 PIN actif' : '🔒 Déverrouiller';
-        pinBtn.style.borderColor = state.auth.unlocked ? 'var(--green)' : 'var(--amber)';
+      const accBtn = document.getElementById('btn-user-account');
+      const admBtn = document.getElementById('btn-admin');
+      if (state.authenticated && state.user) {
+        accBtn.textContent = `👤 ${state.user.display_name}`;
+        accBtn.style.borderColor = 'var(--green)';
+        admBtn.style.display = state.user.is_admin ? 'inline-block' : 'none';
       } else {
-        pinBtn.style.display = 'none';
+        accBtn.textContent = '🔑 Connexion / Créer espace';
+        accBtn.style.borderColor = 'var(--amber)';
+        admBtn.style.display = 'none';
       }
     }
 
@@ -1415,15 +1605,29 @@
       renderStatus();
       renderAlerts();
       renderEvents();
-      if (initSettings && state.settings) {
-        document.getElementById('inp-webhook').value = state.settings.discord_webhook_url || '';
-        document.getElementById('inp-pc-beep').checked = state.settings.pc_beep_enabled !== false;
+      if (!state.authenticated) {
+        document.getElementById('auth-modal').classList.add('open');
+        document.getElementById('inp-webhook').value = '';
+      } else {
+        document.getElementById('auth-modal').classList.remove('open');
+        if (initSettings && state.settings) {
+          document.getElementById('inp-webhook').value = state.settings.discord_webhook_url || '';
+          document.getElementById('inp-pc-beep').checked = state.settings.pc_beep_enabled !== false;
+        }
       }
     }
 
     function connectWS() {
       const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const ws = new WebSocket(`${proto}//${location.host}/ws`);
+      const qs = authToken ? `?token=${encodeURIComponent(authToken)}` : '';
+      const ws = new WebSocket(`${proto}//${location.host}/ws${qs}`);
+      wsConn = ws;
+
+      ws.onopen = () => {
+        if (authToken) {
+          ws.send(JSON.stringify({ type: 'auth', token: authToken }));
+        }
+      };
 
       ws.onmessage = (ev) => {
         const data = JSON.parse(ev.data);
