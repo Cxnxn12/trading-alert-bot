@@ -1,8 +1,10 @@
 import asyncio
+import hashlib
 import hmac
 import json
 import logging
 import os
+import secrets
 import sqlite3
 import struct
 import time
@@ -10,10 +12,10 @@ import zlib
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Dict, List, Optional, Set
+from typing import Dict, List, Optional
 
 from dotenv import dotenv_values, load_dotenv
-from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response, WebSocket, WebSocketDisconnect
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -34,7 +36,8 @@ STATIC_DIR = BASE_DIR / "static"
 
 load_dotenv(BASE_DIR / ".env")
 
-ADMIN_PIN = os.getenv("ADMIN_PIN", "").strip()
+ADMIN_USERNAME = os.getenv("ADMIN_USERNAME", "Akashi").strip() or "Akashi"
+ADMIN_PIN = os.getenv("ADMIN_PIN", "1234").strip() or "1234"
 MT5_BRIDGE_TOKEN = os.getenv("MT5_BRIDGE_TOKEN", "").strip()
 IS_CLOUD = bool(os.getenv("RENDER") or os.getenv("PORT"))
 
@@ -42,21 +45,21 @@ cloud = SupabaseStateSync()
 
 
 # ---------------------------------------------------------------------------
-# Sécurité (Code PIN Web & Token Pont MT5)
+# Hachage sécurisé des Codes PIN & Tokens de session
 # ---------------------------------------------------------------------------
-def check_pin_valid(pin_header: Optional[str]) -> bool:
-    if not ADMIN_PIN:
-        return True
-    provided = (pin_header or "").strip()
-    return bool(provided) and hmac.compare_digest(provided, ADMIN_PIN)
+def hash_pin(pin: str, salt: Optional[str] = None) -> str:
+    s = salt or secrets.token_hex(8)
+    dk = hashlib.pbkdf2_hmac("sha256", pin.encode("utf-8"), s.encode("utf-8"), 60_000)
+    return f"{s}${dk.hex()}"
 
 
-def require_admin_pin(x_admin_pin: Optional[str] = Header(default=None)) -> None:
-    if not check_pin_valid(x_admin_pin):
-        raise HTTPException(
-            status_code=401,
-            detail="Code PIN requis ou incorrect. Clique sur 🔒 Déverrouiller en haut de la page.",
-        )
+def verify_pin_hash(pin: str, stored: str) -> bool:
+    try:
+        s, hx = stored.split("$", 1)
+        cand = hash_pin(pin, s)
+        return hmac.compare_digest(cand, stored)
+    except Exception:
+        return False
 
 
 def require_mt5_token(x_bridge_token: Optional[str] = Header(default=None)) -> None:
@@ -68,7 +71,7 @@ def require_mt5_token(x_bridge_token: Optional[str] = Header(default=None)) -> N
 
 
 # ---------------------------------------------------------------------------
-# Base de données SQLite locale + Migration TP/SL optionnels + Synchro Supabase
+# Base de données SQLite multi-utilisateurs + Synchro Cloud Supabase
 # ---------------------------------------------------------------------------
 def get_conn() -> sqlite3.Connection:
     conn = sqlite3.connect(DB_PATH)
@@ -76,12 +79,39 @@ def get_conn() -> sqlite3.Connection:
     return conn
 
 
+def get_default_owner_webhook() -> str:
+    default_wh = os.getenv("DISCORD_WEBHOOK_URL", "").strip()
+    if not default_wh:
+        smc_env = BASE_DIR.parent / "smc_bot" / ".env"
+        if smc_env.exists():
+            vals = dotenv_values(smc_env)
+            default_wh = (vals.get("DISCORD_WEBHOOK_URL") or "").strip()
+    return default_wh
+
+
 def init_db() -> None:
     with get_conn() as conn:
         conn.execute(
             """
+            CREATE TABLE IF NOT EXISTS users (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                username_key TEXT NOT NULL UNIQUE,
+                display_name TEXT NOT NULL,
+                pin_hash TEXT NOT NULL,
+                session_token TEXT NOT NULL,
+                is_admin INTEGER NOT NULL DEFAULT 0,
+                discord_webhook_url TEXT NOT NULL DEFAULT '',
+                pc_beep_enabled INTEGER NOT NULL DEFAULT 1,
+                created_at TEXT NOT NULL
+            )
+            """
+        )
+
+        conn.execute(
+            """
             CREATE TABLE IF NOT EXISTS alerts (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL DEFAULT 1,
                 source TEXT NOT NULL,
                 symbol TEXT NOT NULL,
                 display_symbol TEXT NOT NULL,
@@ -100,8 +130,9 @@ def init_db() -> None:
             """
         )
 
-        # Migration douce si l'ancienne table avait tp/sl en NOT NULL
+        # Migrations douces pour bases existantes (tp/sl optionnels + user_id)
         cols = conn.execute("PRAGMA table_info(alerts)").fetchall()
+        col_names = {c["name"] for c in cols}
         tp_notnull = any(c["name"] == "tp" and c["notnull"] == 1 for c in cols)
         if tp_notnull:
             conn.execute("ALTER TABLE alerts RENAME TO alerts_old")
@@ -109,6 +140,7 @@ def init_db() -> None:
                 """
                 CREATE TABLE alerts (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_id INTEGER NOT NULL DEFAULT 1,
                     source TEXT NOT NULL,
                     symbol TEXT NOT NULL,
                     display_symbol TEXT NOT NULL,
@@ -129,19 +161,22 @@ def init_db() -> None:
             conn.execute(
                 """
                 INSERT INTO alerts
-                (id, source, symbol, display_symbol, direction, entry, tp, sl, note, status,
+                (id, user_id, source, symbol, display_symbol, direction, entry, tp, sl, note, status,
                  initial_price, last_price, created_at, entry_hit_at, closed_at)
-                SELECT id, source, symbol, display_symbol, direction, entry, tp, sl, note, status,
+                SELECT id, 1, source, symbol, display_symbol, direction, entry, tp, sl, note, status,
                        initial_price, last_price, created_at, entry_hit_at, closed_at
                 FROM alerts_old
                 """
             )
             conn.execute("DROP TABLE alerts_old")
+        elif "user_id" not in col_names:
+            conn.execute("ALTER TABLE alerts ADD COLUMN user_id INTEGER NOT NULL DEFAULT 1")
 
         conn.execute(
             """
             CREATE TABLE IF NOT EXISTS events (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL DEFAULT 1,
                 alert_id INTEGER NOT NULL,
                 symbol TEXT NOT NULL,
                 direction TEXT NOT NULL,
@@ -154,6 +189,10 @@ def init_db() -> None:
             )
             """
         )
+        ev_cols = {c["name"] for c in conn.execute("PRAGMA table_info(events)").fetchall()}
+        if "user_id" not in ev_cols:
+            conn.execute("ALTER TABLE events ADD COLUMN user_id INTEGER NOT NULL DEFAULT 1")
+
         conn.execute(
             """
             CREATE TABLE IF NOT EXISTS settings (
@@ -163,21 +202,41 @@ def init_db() -> None:
             """
         )
 
-        # Restauration automatique depuis Supabase si la base locale est vide
-        alerts_cnt = conn.execute("SELECT COUNT(*) AS c FROM alerts").fetchone()["c"]
-        if cloud.enabled and alerts_cnt == 0:
+        # Restauration depuis Supabase au redémarrage si la base est neuve
+        users_cnt = conn.execute("SELECT COUNT(*) AS c FROM users").fetchone()["c"]
+        if cloud.enabled and users_cnt == 0:
             snap = cloud.load_snapshot()
             if snap:
+                for u in snap.get("users", []):
+                    conn.execute(
+                        """
+                        INSERT OR REPLACE INTO users
+                        (id, username_key, display_name, pin_hash, session_token, is_admin, discord_webhook_url, pc_beep_enabled, created_at)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            u.get("id"),
+                            u.get("username_key"),
+                            u.get("display_name"),
+                            u.get("pin_hash"),
+                            u.get("session_token") or secrets.token_urlsafe(24),
+                            1 if u.get("is_admin") else 0,
+                            u.get("discord_webhook_url", ""),
+                            1 if u.get("pc_beep_enabled", 1) else 0,
+                            u.get("created_at", datetime.now().strftime("%Y-%m-%d %H:%M:%S")),
+                        ),
+                    )
                 for a in snap.get("alerts", []):
                     conn.execute(
                         """
                         INSERT OR REPLACE INTO alerts
-                        (id, source, symbol, display_symbol, direction, entry, tp, sl, note, status,
+                        (id, user_id, source, symbol, display_symbol, direction, entry, tp, sl, note, status,
                          initial_price, last_price, created_at, entry_hit_at, closed_at)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                         """,
                         (
                             a.get("id"),
+                            a.get("user_id", 1),
                             a.get("source", "DERIV"),
                             a.get("symbol", ""),
                             a.get("display_symbol", a.get("symbol", "")),
@@ -198,11 +257,12 @@ def init_db() -> None:
                     conn.execute(
                         """
                         INSERT OR REPLACE INTO events
-                        (id, alert_id, symbol, direction, event_type, price, target_price, message, discord_ok, created_at)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        (id, user_id, alert_id, symbol, direction, event_type, price, target_price, message, discord_ok, created_at)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                         """,
                         (
                             ev.get("id"),
+                            ev.get("user_id", 1),
                             ev.get("alert_id", 0),
                             ev.get("symbol", ""),
                             ev.get("direction", "POI"),
@@ -214,57 +274,90 @@ def init_db() -> None:
                             ev.get("created_at", ""),
                         ),
                     )
-                for k, v in (snap.get("settings") or {}).items():
-                    conn.execute(
-                        "INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)",
-                        (str(k), str(v)),
-                    )
 
-        cur = conn.execute("SELECT value FROM settings WHERE key = 'discord_webhook_url'").fetchone()
-        env_wh = os.getenv("DISCORD_WEBHOOK_URL", "").strip()
-        if cur is None or (not cur["value"] and env_wh):
-            default_wh = env_wh
-            if not default_wh:
-                smc_env = BASE_DIR.parent / "smc_bot" / ".env"
-                if smc_env.exists():
-                    vals = dotenv_values(smc_env)
-                    default_wh = (vals.get("DISCORD_WEBHOOK_URL") or "").strip()
+        # S'assurer que le compte Propriétaire / Admin existe toujours (id=1)
+        admin_row = conn.execute("SELECT * FROM users WHERE is_admin = 1 ORDER BY id ASC LIMIT 1").fetchone()
+        owner_wh = get_default_owner_webhook()
+        if not owner_wh:
+            old_wh = conn.execute("SELECT value FROM settings WHERE key = 'discord_webhook_url'").fetchone()
+            if old_wh and old_wh["value"]:
+                owner_wh = old_wh["value"]
+
+        if admin_row is None:
+            now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
             conn.execute(
-                "INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)",
-                ("discord_webhook_url", default_wh),
+                """
+                INSERT INTO users (username_key, display_name, pin_hash, session_token, is_admin, discord_webhook_url, pc_beep_enabled, created_at)
+                VALUES (?, ?, ?, ?, 1, ?, ?, ?)
+                """,
+                (
+                    ADMIN_USERNAME.lower(),
+                    ADMIN_USERNAME,
+                    hash_pin(ADMIN_PIN),
+                    secrets.token_urlsafe(24),
+                    owner_wh,
+                    0 if IS_CLOUD else 1,
+                    now_str,
+                ),
+            )
+        elif owner_wh and not admin_row["discord_webhook_url"]:
+            conn.execute(
+                "UPDATE users SET discord_webhook_url = ? WHERE id = ?",
+                (owner_wh, admin_row["id"]),
             )
 
-        cur_beep = conn.execute("SELECT value FROM settings WHERE key = 'pc_beep_enabled'").fetchone()
-        if cur_beep is None:
-            conn.execute(
-                "INSERT INTO settings (key, value) VALUES ('pc_beep_enabled', ?)",
-                ("0" if IS_CLOUD else "1",),
-            )
 
-
-def get_setting(key: str, default: str = "") -> str:
+def get_user_by_token(token: Optional[str]) -> Optional[dict]:
+    tok = (token or "").strip()
+    if not tok:
+        return None
     with get_conn() as conn:
-        row = conn.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
-        return row["value"] if row else default
+        row = conn.execute("SELECT * FROM users WHERE session_token = ?", (tok,)).fetchone()
+        return dict(row) if row else None
 
 
-def set_setting(key: str, value: str) -> None:
+def get_user_by_id(user_id: int) -> Optional[dict]:
     with get_conn() as conn:
-        conn.execute(
-            "INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-            (key, value),
+        row = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+        return dict(row) if row else None
+
+
+def require_current_user(x_auth_token: Optional[str] = Header(default=None)) -> dict:
+    user = get_user_by_token(x_auth_token)
+    if not user:
+        raise HTTPException(
+            status_code=401,
+            detail="Connecte-toi à ton espace personnel (Pseudo + Code PIN).",
         )
+    return user
 
 
-def list_alerts_db() -> List[dict]:
+def require_admin_user(user: dict = Depends(require_current_user)) -> dict:
+    if not user.get("is_admin"):
+        raise HTTPException(status_code=403, detail="Accès réservé à l'administrateur.")
+    return user
+
+
+def list_alerts_db(user_id: Optional[int] = None) -> List[dict]:
     with get_conn() as conn:
-        rows = conn.execute("SELECT * FROM alerts ORDER BY id DESC").fetchall()
+        if user_id is None:
+            rows = conn.execute("SELECT * FROM alerts ORDER BY id DESC").fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT * FROM alerts WHERE user_id = ? ORDER BY id DESC", (user_id,)
+            ).fetchall()
         return [dict(r) for r in rows]
 
 
-def list_events_db(limit: int = 40) -> List[dict]:
+def list_events_db(user_id: Optional[int] = None, limit: int = 40) -> List[dict]:
     with get_conn() as conn:
-        rows = conn.execute("SELECT * FROM events ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
+        if user_id is None:
+            rows = conn.execute("SELECT * FROM events ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT * FROM events WHERE user_id = ? ORDER BY id DESC LIMIT ?",
+                (user_id, limit),
+            ).fetchall()
         return [dict(r) for r in rows]
 
 
@@ -272,19 +365,27 @@ def push_cloud_snapshot() -> None:
     if not cloud.enabled:
         return
     with get_conn() as conn:
-        settings_rows = conn.execute("SELECT key, value FROM settings").fetchall()
-        settings_map = {r["key"]: r["value"] for r in settings_rows}
+        users_rows = [dict(r) for r in conn.execute("SELECT * FROM users ORDER BY id ASC").fetchall()]
     snapshot = {
+        "users": users_rows,
         "alerts": list_alerts_db(),
-        "events": list_events_db(40),
-        "settings": settings_map,
+        "events": list_events_db(limit=120),
     }
     cloud.save_snapshot_async(snapshot)
 
 
 # ---------------------------------------------------------------------------
-# Modèles Pydantic (TP et SL désormais 100% optionnels !)
+# Modèles Pydantic
 # ---------------------------------------------------------------------------
+class AuthPayload(BaseModel):
+    username: str = Field(..., min_length=2, max_length=24)
+    pin: str = Field(..., min_length=4, max_length=16)
+
+
+class AdminResetPin(BaseModel):
+    new_pin: str = Field(..., min_length=4, max_length=16)
+
+
 class AlertCreate(BaseModel):
     symbol: str = Field(..., min_length=1)
     source: str = Field(default="AUTO")
@@ -309,19 +410,16 @@ class SettingsUpdate(BaseModel):
     pc_beep_enabled: bool = True
 
 
-class PinCheck(BaseModel):
-    pin: str
-
-
 class MT5TickBatch(BaseModel):
     ticks: List[dict]
 
 
 # ---------------------------------------------------------------------------
-# Gestionnaire Temps Réel (Mémoire + WebSocket Clients)
+# Gestionnaire Temps Réel (Mémoire + WebSockets isolés par user_id)
 # ---------------------------------------------------------------------------
 active_alerts_cache: Dict[int, dict] = {}
-ws_clients: Set[WebSocket] = set()
+# WebSocket -> user_id (ou None si pas encore connecté)
+ws_clients: Dict[WebSocket, Optional[int]] = {}
 feeds: Optional[PriceFeedManager] = None
 STARTED_AT = datetime.now(timezone.utc).isoformat()
 
@@ -333,10 +431,6 @@ def normalize_and_validate(
     sl: Optional[float],
     already_in_trade: bool = False,
 ) -> str:
-    """
-    Valide les niveaux et déduit automatiquement BUY / SELL si l'utilisateur
-    était en mode 'POI' et ajoute un TP ou un SL.
-    """
     if entry <= 0:
         raise HTTPException(status_code=400, detail="Le prix d'Entrée doit être supérieur à 0.")
     if tp is not None and tp <= 0:
@@ -382,23 +476,31 @@ def reload_active_cache() -> None:
             feeds.ensure_watched(a["source"], a["symbol"])
 
 
-async def broadcast_ws(payload: dict) -> None:
+async def broadcast_ws(payload: dict, target_user_id: Optional[int] = None) -> None:
+    """
+    Si target_user_id est précisé, envoie UNIQUEMENT aux appareils de cet utilisateur
+    (sonneries, notifications et mises à jour de ses propres alertes).
+    Sinon (ex: ticks de prix du marché), diffuse à tous les utilisateurs connectés.
+    """
     if not ws_clients:
         return
     msg = json.dumps(payload)
     dead = []
-    for client in list(ws_clients):
+    for client, uid in list(ws_clients.items()):
+        if target_user_id is not None and uid != target_user_id:
+            continue
         try:
             await client.send_text(msg)
         except Exception:
             dead.append(client)
     for d in dead:
-        ws_clients.discard(d)
+        ws_clients.pop(d, None)
 
 
 async def trigger_alert_event(alert: dict, event_type: str, current_price: float) -> None:
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     aid = alert["id"]
+    uid = alert.get("user_id", 1)
     disp = alert["display_symbol"]
     direction = alert["direction"]
     has_tp_or_sl = (alert.get("tp") is not None) or (alert.get("sl") is not None)
@@ -417,7 +519,6 @@ async def trigger_alert_event(alert: dict, event_type: str, current_price: float
                     (new_status, now_str, current_price, aid),
                 )
         else:
-            # Alerte Entrée / Zone seule : on avertit le trader pour qu'il guette sa confirmation !
             new_status = "ENTRY_HIT"
             msg = f"👀 ZONE D'ENTRÉE atteinte sur {disp}{dir_lbl} à {fmt_price(current_price)} (niveau {fmt_price(target)}) — Guette ta confirmation !"
             alert["status"] = new_status
@@ -453,12 +554,15 @@ async def trigger_alert_event(alert: dict, event_type: str, current_price: float
                 (new_status, now_str, current_price, aid),
             )
 
-    log.info(msg)
+    owner = get_user_by_id(uid)
+    owner_name = owner["display_name"] if owner else f"user#{uid}"
+    log.info("[%s] %s", owner_name, msg)
 
-    if not IS_CLOUD and get_setting("pc_beep_enabled", "1") == "1":
+    if not IS_CLOUD and owner and owner.get("pc_beep_enabled", 1) == 1:
         play_pc_beep(event_type)
 
-    webhook_url = get_setting("discord_webhook_url", "") or os.getenv("DISCORD_WEBHOOK_URL", "").strip()
+    # Envoi uniquement sur le Webhook Discord PERSONNEL de cet utilisateur !
+    webhook_url = (owner.get("discord_webhook_url") or "").strip() if owner else ""
     discord_ok = False
     if webhook_url:
         discord_ok, _ = await asyncio.to_thread(
@@ -468,10 +572,11 @@ async def trigger_alert_event(alert: dict, event_type: str, current_price: float
     with get_conn() as conn:
         cur = conn.execute(
             """
-            INSERT INTO events (alert_id, symbol, direction, event_type, price, target_price, message, discord_ok, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO events (user_id, alert_id, symbol, direction, event_type, price, target_price, message, discord_ok, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
+                uid,
                 aid,
                 disp,
                 direction,
@@ -489,6 +594,7 @@ async def trigger_alert_event(alert: dict, event_type: str, current_price: float
 
     event_obj = {
         "id": event_id,
+        "user_id": uid,
         "alert_id": aid,
         "symbol": disp,
         "direction": direction,
@@ -500,12 +606,14 @@ async def trigger_alert_event(alert: dict, event_type: str, current_price: float
         "created_at": now_str,
     }
 
+    # Notifie UNIQUEMENT le propriétaire de cette alerte !
     await broadcast_ws(
         {
             "type": "alert_triggered",
             "event": event_obj,
             "alert": dict(alert),
-        }
+        },
+        target_user_id=uid,
     )
 
 
@@ -673,9 +781,12 @@ async def pwa_service_worker():
 async def health_check(request: Request):
     if request.method == "HEAD":
         return Response(status_code=200)
+    with get_conn() as conn:
+        users_cnt = conn.execute("SELECT COUNT(*) AS c FROM users").fetchone()["c"]
     return {
         "ok": True,
         "started_at": STARTED_AT,
+        "users_count": users_cnt,
         "active_alerts": len(active_alerts_cache),
         "deriv_connected": feeds.deriv_connected if feeds else False,
         "supabase_enabled": cloud.enabled,
@@ -683,16 +794,181 @@ async def health_check(request: Request):
     }
 
 
-@app.post("/api/verify-pin")
-async def verify_pin(body: PinCheck):
-    if not check_pin_valid(body.pin):
-        raise HTTPException(status_code=401, detail="Code PIN incorrect")
+# ---------------------------------------------------------------------------
+# Authentification Multi-Utilisateurs (Espaces Personnels Amis + Admin)
+# ---------------------------------------------------------------------------
+@app.post("/api/auth/register")
+async def register_user(body: AuthPayload):
+    disp = body.username.strip()
+    ukey = disp.lower()
+    pin = body.pin.strip()
+
+    if not all(ch.isalnum() or ch in ("_", "-", " ") for ch in disp):
+        raise HTTPException(
+            status_code=400,
+            detail="Le pseudo ne doit contenir que des lettres, chiffres, espaces, tirets ou underscores.",
+        )
+    if ukey == "admin":
+        raise HTTPException(status_code=400, detail="Ce pseudo est réservé. Choisis ton propre prénom ou pseudo.")
+
+    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    tok = secrets.token_urlsafe(24)
+
+    with get_conn() as conn:
+        existing = conn.execute("SELECT id FROM users WHERE username_key = ?", (ukey,)).fetchone()
+        if existing:
+            raise HTTPException(
+                status_code=400,
+                detail="Ce pseudo existe déjà ! Utilise l'onglet 'Se connecter' (ou choisis un autre pseudo).",
+            )
+        cur = conn.execute(
+            """
+            INSERT INTO users (username_key, display_name, pin_hash, session_token, is_admin, discord_webhook_url, pc_beep_enabled, created_at)
+            VALUES (?, ?, ?, ?, 0, '', ?, ?)
+            """,
+            (ukey, disp, hash_pin(pin), tok, 0 if IS_CLOUD else 1, now_str),
+        )
+        uid = cur.lastrowid
+
+    push_cloud_snapshot()
+    return {
+        "ok": True,
+        "token": tok,
+        "user": {"id": uid, "display_name": disp, "is_admin": False},
+    }
+
+
+@app.post("/api/auth/login")
+async def login_user(body: AuthPayload):
+    ukey = body.username.strip().lower()
+    pin = body.pin.strip()
+
+    with get_conn() as conn:
+        row = conn.execute("SELECT * FROM users WHERE username_key = ?", (ukey,)).fetchone()
+        # Permettre aussi 'admin' comme raccourci vers le compte propriétaire principal
+        if row is None and ukey == "admin":
+            row = conn.execute("SELECT * FROM users WHERE is_admin = 1 ORDER BY id ASC LIMIT 1").fetchone()
+
+        if row is None:
+            raise HTTPException(
+                status_code=401,
+                detail="Pseudo introuvable. Si c'est ta première fois, clique sur 'Créer mon espace'.",
+            )
+
+        valid = verify_pin_hash(pin, row["pin_hash"])
+        # Pour le propriétaire Admin, accepter aussi le ADMIN_PIN actuel des variables Render
+        if not valid and row["is_admin"] == 1 and ADMIN_PIN and hmac.compare_digest(pin, ADMIN_PIN):
+            valid = True
+
+        if not valid:
+            raise HTTPException(status_code=401, detail="Code PIN incorrect.")
+
+        return {
+            "ok": True,
+            "token": row["session_token"],
+            "user": {
+                "id": row["id"],
+                "display_name": row["display_name"],
+                "is_admin": bool(row["is_admin"]),
+            },
+        }
+
+
+# ---------------------------------------------------------------------------
+# Administration (Réservé au propriétaire : liste amis, reset PIN, suppression)
+# ---------------------------------------------------------------------------
+@app.get("/api/admin/users")
+async def admin_list_users(_: dict = Depends(require_admin_user)):
+    with get_conn() as conn:
+        rows = conn.execute(
+            """
+            SELECT u.id, u.display_name, u.is_admin, u.discord_webhook_url, u.created_at,
+                   COUNT(a.id) AS total_alerts,
+                   SUM(CASE WHEN a.status IN ('WAITING_ENTRY', 'IN_TRADE', 'ENTRY_HIT') THEN 1 ELSE 0 END) AS active_alerts
+            FROM users u
+            LEFT JOIN alerts a ON a.user_id = u.id
+            GROUP BY u.id
+            ORDER BY u.is_admin DESC, u.id ASC
+            """
+        ).fetchall()
+    return {
+        "users": [
+            {
+                "id": r["id"],
+                "display_name": r["display_name"],
+                "is_admin": bool(r["is_admin"]),
+                "has_discord": bool((r["discord_webhook_url"] or "").strip()),
+                "created_at": r["created_at"],
+                "total_alerts": r["total_alerts"] or 0,
+                "active_alerts": r["active_alerts"] or 0,
+            }
+            for r in rows
+        ]
+    }
+
+
+@app.post("/api/admin/users/{target_id}/reset-pin")
+async def admin_reset_user_pin(
+    target_id: int,
+    body: AdminResetPin,
+    _: dict = Depends(require_admin_user),
+):
+    new_tok = secrets.token_urlsafe(24)
+    with get_conn() as conn:
+        target = conn.execute("SELECT id FROM users WHERE id = ?", (target_id,)).fetchone()
+        if not target:
+            raise HTTPException(status_code=404, detail="Utilisateur introuvable")
+        conn.execute(
+            "UPDATE users SET pin_hash = ?, session_token = ? WHERE id = ?",
+            (hash_pin(body.new_pin.strip()), new_tok, target_id),
+        )
+    push_cloud_snapshot()
     return {"ok": True}
 
 
+@app.delete("/api/admin/users/{target_id}")
+async def admin_delete_user(target_id: int, admin: dict = Depends(require_admin_user)):
+    if target_id == admin["id"]:
+        raise HTTPException(status_code=400, detail="Tu ne peux pas supprimer ton propre compte Admin.")
+    for aid, al in list(active_alerts_cache.items()):
+        if al.get("user_id") == target_id:
+            active_alerts_cache.pop(aid, None)
+    with get_conn() as conn:
+        conn.execute("DELETE FROM alerts WHERE user_id = ?", (target_id,))
+        conn.execute("DELETE FROM events WHERE user_id = ?", (target_id,))
+        conn.execute("DELETE FROM users WHERE id = ? AND is_admin = 0", (target_id,))
+    push_cloud_snapshot()
+    return {"ok": True}
+
+
+# ---------------------------------------------------------------------------
+# État & Alertes isolés par utilisateur connecté
+# ---------------------------------------------------------------------------
 @app.get("/api/state")
-async def get_state(x_admin_pin: Optional[str] = Header(default=None)):
-    alerts = list_alerts_db()
+async def get_state(x_auth_token: Optional[str] = Header(default=None)):
+    user = get_user_by_token(x_auth_token)
+    st = feeds.status_dict() if feeds else {}
+    st["supabase_enabled"] = cloud.enabled
+    st["supabase_ok"] = cloud.last_sync_ok
+
+    if not user:
+        return {
+            "authenticated": False,
+            "owner_hint": ADMIN_USERNAME,
+            "user": None,
+            "alerts": [],
+            "events": [],
+            "prices": {},
+            "status": st,
+            "settings": {
+                "discord_webhook_url": "",
+                "discord_configured": False,
+                "pc_beep_enabled": True,
+            },
+        }
+
+    uid = user["id"]
+    alerts = list_alerts_db(user_id=uid)
     if feeds:
         for a in alerts:
             p = feeds.get_price(a["source"], a["symbol"])
@@ -703,25 +979,22 @@ async def get_state(x_admin_pin: Optional[str] = Header(default=None)):
                 a["live_price"] = a.get("last_price")
                 a["market_closed"] = False
 
-    unlocked = check_pin_valid(x_admin_pin)
-    wh = get_setting("discord_webhook_url", "")
-    st = feeds.status_dict() if feeds else {}
-    st["supabase_enabled"] = cloud.enabled
-    st["supabase_ok"] = cloud.last_sync_ok
-
+    wh = user.get("discord_webhook_url", "")
     return {
+        "authenticated": True,
+        "user": {
+            "id": uid,
+            "display_name": user["display_name"],
+            "is_admin": bool(user["is_admin"]),
+        },
         "alerts": alerts,
-        "events": list_events_db(40),
+        "events": list_events_db(user_id=uid, limit=40),
         "prices": feeds.prices if feeds else {},
         "status": st,
-        "auth": {
-            "pin_required": bool(ADMIN_PIN),
-            "unlocked": unlocked,
-        },
         "settings": {
-            "discord_webhook_url": wh if unlocked else "",
+            "discord_webhook_url": wh,
             "discord_configured": bool(wh.strip()),
-            "pc_beep_enabled": get_setting("pc_beep_enabled", "1") == "1",
+            "pc_beep_enabled": bool(user.get("pc_beep_enabled", 1)),
         },
     }
 
@@ -756,8 +1029,9 @@ async def get_quote(symbol: str, source: str = "AUTO"):
     }
 
 
-@app.post("/api/alerts", dependencies=[Depends(require_admin_pin)])
-async def create_alert(body: AlertCreate):
+@app.post("/api/alerts")
+async def create_alert(body: AlertCreate, user: dict = Depends(require_current_user)):
+    uid = user["id"]
     final_dir = normalize_and_validate(
         body.direction, body.entry, body.tp, body.sl, body.already_in_trade
     )
@@ -777,10 +1051,11 @@ async def create_alert(body: AlertCreate):
     with get_conn() as conn:
         cur = conn.execute(
             """
-            INSERT INTO alerts (source, symbol, display_symbol, direction, entry, tp, sl, note, status, initial_price, last_price, created_at, entry_hit_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO alerts (user_id, source, symbol, display_symbol, direction, entry, tp, sl, note, status, initial_price, last_price, created_at, entry_hit_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
+                uid,
                 src,
                 backend_sym,
                 disp_sym,
@@ -801,28 +1076,30 @@ async def create_alert(body: AlertCreate):
 
     active_alerts_cache[new_id] = row
     push_cloud_snapshot()
-    await broadcast_ws({"type": "alerts_updated"})
+    await broadcast_ws({"type": "alerts_updated"}, target_user_id=uid)
     return row
 
 
-@app.put("/api/alerts/{alert_id}", dependencies=[Depends(require_admin_pin)])
-async def update_alert(alert_id: int, body: AlertUpdate):
+@app.put("/api/alerts/{alert_id}")
+async def update_alert(alert_id: int, body: AlertUpdate, user: dict = Depends(require_current_user)):
+    uid = user["id"]
     with get_conn() as conn:
-        existing = conn.execute("SELECT * FROM alerts WHERE id = ?", (alert_id,)).fetchone()
+        existing = conn.execute(
+            "SELECT * FROM alerts WHERE id = ? AND user_id = ?", (alert_id, uid)
+        ).fetchone()
         if not existing:
-            raise HTTPException(status_code=404, detail="Alerte introuvable")
+            raise HTTPException(status_code=404, detail="Alerte introuvable dans ton espace")
         base_dir = body.direction or existing["direction"]
         final_dir = normalize_and_validate(base_dir, body.entry, body.tp, body.sl, False)
 
         init_price = existing["last_price"] or existing["initial_price"]
         new_status = existing["status"]
-        # Si la zone d'entrée avait été atteinte (ENTRY_HIT) et que le trader ajoute maintenant son TP et/ou SL après confirmation :
         if new_status == "ENTRY_HIT" and (body.tp is not None or body.sl is not None):
             new_status = "IN_TRADE"
 
         conn.execute(
-            "UPDATE alerts SET direction = ?, entry = ?, tp = ?, sl = ?, note = ?, initial_price = ?, status = ? WHERE id = ?",
-            (final_dir, body.entry, body.tp, body.sl, body.note.strip(), init_price, new_status, alert_id),
+            "UPDATE alerts SET direction = ?, entry = ?, tp = ?, sl = ?, note = ?, initial_price = ?, status = ? WHERE id = ? AND user_id = ?",
+            (final_dir, body.entry, body.tp, body.sl, body.note.strip(), init_price, new_status, alert_id, uid),
         )
         updated = dict(conn.execute("SELECT * FROM alerts WHERE id = ?", (alert_id,)).fetchone())
 
@@ -834,14 +1111,17 @@ async def update_alert(alert_id: int, body: AlertUpdate):
         active_alerts_cache.pop(alert_id, None)
 
     push_cloud_snapshot()
-    await broadcast_ws({"type": "alerts_updated"})
+    await broadcast_ws({"type": "alerts_updated"}, target_user_id=uid)
     return updated
 
 
-@app.post("/api/alerts/{alert_id}/rearm", dependencies=[Depends(require_admin_pin)])
-async def rearm_alert(alert_id: int):
+@app.post("/api/alerts/{alert_id}/rearm")
+async def rearm_alert(alert_id: int, user: dict = Depends(require_current_user)):
+    uid = user["id"]
     with get_conn() as conn:
-        existing = conn.execute("SELECT * FROM alerts WHERE id = ?", (alert_id,)).fetchone()
+        existing = conn.execute(
+            "SELECT * FROM alerts WHERE id = ? AND user_id = ?", (alert_id, uid)
+        ).fetchone()
         if not existing:
             raise HTTPException(status_code=404, detail="Alerte introuvable")
         init_price = None
@@ -853,9 +1133,9 @@ async def rearm_alert(alert_id: int):
             """
             UPDATE alerts
             SET status = 'WAITING_ENTRY', initial_price = ?, last_price = ?, entry_hit_at = NULL, closed_at = NULL
-            WHERE id = ?
+            WHERE id = ? AND user_id = ?
             """,
-            (init_price, init_price, alert_id),
+            (init_price, init_price, alert_id, uid),
         )
         updated = dict(conn.execute("SELECT * FROM alerts WHERE id = ?", (alert_id,)).fetchone())
 
@@ -863,15 +1143,18 @@ async def rearm_alert(alert_id: int):
     if feeds:
         feeds.ensure_watched(updated["source"], updated["symbol"])
     push_cloud_snapshot()
-    await broadcast_ws({"type": "alerts_updated"})
+    await broadcast_ws({"type": "alerts_updated"}, target_user_id=uid)
     return updated
 
 
-@app.post("/api/alerts/{alert_id}/mark-entered", dependencies=[Depends(require_admin_pin)])
-async def mark_entered(alert_id: int):
+@app.post("/api/alerts/{alert_id}/mark-entered")
+async def mark_entered(alert_id: int, user: dict = Depends(require_current_user)):
+    uid = user["id"]
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     with get_conn() as conn:
-        existing = conn.execute("SELECT * FROM alerts WHERE id = ?", (alert_id,)).fetchone()
+        existing = conn.execute(
+            "SELECT * FROM alerts WHERE id = ? AND user_id = ?", (alert_id, uid)
+        ).fetchone()
         if not existing:
             raise HTTPException(status_code=404, detail="Alerte introuvable")
         if existing["tp"] is None and existing["sl"] is None:
@@ -880,73 +1163,93 @@ async def mark_entered(alert_id: int):
                 detail="Clique sur '➕ Ajouter TP/SL' pour renseigner ton TP et ton SL avant de passer en position.",
             )
         conn.execute(
-            "UPDATE alerts SET status = 'IN_TRADE', entry_hit_at = ? WHERE id = ?",
-            (now_str, alert_id),
+            "UPDATE alerts SET status = 'IN_TRADE', entry_hit_at = ? WHERE id = ? AND user_id = ?",
+            (now_str, alert_id, uid),
         )
         updated = dict(conn.execute("SELECT * FROM alerts WHERE id = ?", (alert_id,)).fetchone())
 
     active_alerts_cache[alert_id] = updated
     push_cloud_snapshot()
-    await broadcast_ws({"type": "alerts_updated"})
+    await broadcast_ws({"type": "alerts_updated"}, target_user_id=uid)
     return updated
 
 
-@app.post("/api/alerts/{alert_id}/archive", dependencies=[Depends(require_admin_pin)])
-async def archive_entry_alert(alert_id: int):
+@app.post("/api/alerts/{alert_id}/archive")
+async def archive_entry_alert(alert_id: int, user: dict = Depends(require_current_user)):
+    uid = user["id"]
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    with get_conn() as conn:
+        existing = conn.execute(
+            "SELECT id FROM alerts WHERE id = ? AND user_id = ?", (alert_id, uid)
+        ).fetchone()
+        if not existing:
+            raise HTTPException(status_code=404, detail="Alerte introuvable")
+        conn.execute(
+            "UPDATE alerts SET status = 'DONE_ENTRY', closed_at = ? WHERE id = ? AND user_id = ?",
+            (now_str, alert_id, uid),
+        )
     active_alerts_cache.pop(alert_id, None)
+    push_cloud_snapshot()
+    await broadcast_ws({"type": "alerts_updated"}, target_user_id=uid)
+    return {"ok": True}
+
+
+@app.delete("/api/alerts/{alert_id}")
+async def delete_alert(alert_id: int, user: dict = Depends(require_current_user)):
+    uid = user["id"]
+    with get_conn() as conn:
+        cur = conn.execute("DELETE FROM alerts WHERE id = ? AND user_id = ?", (alert_id, uid))
+        if cur.rowcount > 0:
+            active_alerts_cache.pop(alert_id, None)
+    push_cloud_snapshot()
+    await broadcast_ws({"type": "alerts_updated"}, target_user_id=uid)
+    return {"ok": True}
+
+
+@app.delete("/api/alerts-completed")
+async def clear_completed_alerts(user: dict = Depends(require_current_user)):
+    uid = user["id"]
     with get_conn() as conn:
         conn.execute(
-            "UPDATE alerts SET status = 'DONE_ENTRY', closed_at = ? WHERE id = ?",
-            (now_str, alert_id),
+            "DELETE FROM alerts WHERE user_id = ? AND status IN ('TP_HIT', 'SL_HIT', 'DONE_ENTRY')",
+            (uid,),
         )
     push_cloud_snapshot()
-    await broadcast_ws({"type": "alerts_updated"})
+    await broadcast_ws({"type": "alerts_updated"}, target_user_id=uid)
     return {"ok": True}
 
 
-@app.delete("/api/alerts/{alert_id}", dependencies=[Depends(require_admin_pin)])
-async def delete_alert(alert_id: int):
-    active_alerts_cache.pop(alert_id, None)
+@app.delete("/api/events")
+async def clear_events(user: dict = Depends(require_current_user)):
+    uid = user["id"]
     with get_conn() as conn:
-        conn.execute("DELETE FROM alerts WHERE id = ?", (alert_id,))
+        conn.execute("DELETE FROM events WHERE user_id = ?", (uid,))
     push_cloud_snapshot()
-    await broadcast_ws({"type": "alerts_updated"})
+    await broadcast_ws({"type": "alerts_updated"}, target_user_id=uid)
     return {"ok": True}
 
 
-@app.delete("/api/alerts-completed", dependencies=[Depends(require_admin_pin)])
-async def clear_completed_alerts():
+@app.post("/api/settings")
+async def save_settings(body: SettingsUpdate, user: dict = Depends(require_current_user)):
+    uid = user["id"]
     with get_conn() as conn:
-        conn.execute("DELETE FROM alerts WHERE status IN ('TP_HIT', 'SL_HIT', 'DONE_ENTRY')")
-    push_cloud_snapshot()
-    await broadcast_ws({"type": "alerts_updated"})
-    return {"ok": True}
-
-
-@app.delete("/api/events", dependencies=[Depends(require_admin_pin)])
-async def clear_events():
-    with get_conn() as conn:
-        conn.execute("DELETE FROM events")
-    push_cloud_snapshot()
-    await broadcast_ws({"type": "alerts_updated"})
-    return {"ok": True}
-
-
-@app.post("/api/settings", dependencies=[Depends(require_admin_pin)])
-async def save_settings(body: SettingsUpdate):
-    set_setting("discord_webhook_url", body.discord_webhook_url.strip())
-    set_setting("pc_beep_enabled", "1" if body.pc_beep_enabled else "0")
+        conn.execute(
+            "UPDATE users SET discord_webhook_url = ?, pc_beep_enabled = ? WHERE id = ?",
+            (body.discord_webhook_url.strip(), 1 if body.pc_beep_enabled else 0, uid),
+        )
     push_cloud_snapshot()
     return {"ok": True}
 
 
-@app.post("/api/test-discord", dependencies=[Depends(require_admin_pin)])
-async def test_discord(body: Optional[SettingsUpdate] = None):
+@app.post("/api/test-discord")
+async def test_discord(
+    body: Optional[SettingsUpdate] = None,
+    user: dict = Depends(require_current_user),
+):
     url = (
         body.discord_webhook_url.strip()
         if body and body.discord_webhook_url
-        else get_setting("discord_webhook_url", "")
+        else (user.get("discord_webhook_url") or "")
     )
     ok, msg = await asyncio.to_thread(send_discord_test, url)
     if not ok:
@@ -964,16 +1267,25 @@ async def receive_mt5_ticks(batch: MT5TickBatch):
 
 
 @app.websocket("/ws")
-async def websocket_endpoint(ws: WebSocket):
+async def websocket_endpoint(ws: WebSocket, token: Optional[str] = Query(default=None)):
     await ws.accept()
-    ws_clients.add(ws)
+    user = get_user_by_token(token)
+    ws_clients[ws] = user["id"] if user else None
     try:
         while True:
-            await ws.receive_text()
+            raw = await ws.receive_text()
+            # Permet de mettre à jour le token de session à chaud après connexion
+            try:
+                msg = json.loads(raw)
+                if msg.get("type") == "auth":
+                    u = get_user_by_token(msg.get("token"))
+                    ws_clients[ws] = u["id"] if u else None
+            except Exception:
+                pass
     except WebSocketDisconnect:
-        ws_clients.discard(ws)
+        ws_clients.pop(ws, None)
     except Exception:
-        ws_clients.discard(ws)
+        ws_clients.pop(ws, None)
 
 
 if __name__ == "__main__":
