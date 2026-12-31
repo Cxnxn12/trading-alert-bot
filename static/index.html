@@ -335,6 +335,77 @@
       padding: 8px 6px; border-bottom: 1px solid var(--border); text-align: left;
     }
     .user-table th { color: var(--muted); font-size: 0.74rem; }
+
+    /* Navigation Principale : Alertes Prix vs Calendrier & Prédictions */
+    .main-nav {
+      display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 18px;
+    }
+    .nav-pill {
+      flex: 1; min-width: 240px; padding: 13px 18px; border-radius: 12px;
+      background: var(--panel); border: 1px solid var(--border);
+      color: var(--muted); font-size: 0.94rem; font-weight: 700;
+      display: flex; align-items: center; justify-content: center; gap: 9px;
+    }
+    .nav-pill:hover { border-color: var(--blue); color: var(--text); }
+    .nav-pill.active {
+      background: linear-gradient(135deg, rgba(59,130,246,0.22), rgba(99,102,241,0.22));
+      border-color: var(--blue); color: #fff;
+      box-shadow: 0 4px 18px rgba(59, 130, 246, 0.18);
+    }
+
+    /* Radar Prédictions Or & Forex */
+    .radar-grid {
+      display: grid; grid-template-columns: repeat(auto-fill, minmax(295px, 1fr));
+      gap: 13px; margin-top: 12px;
+    }
+    .radar-card {
+      background: var(--panel-2); border: 1px solid var(--border);
+      border-radius: 12px; padding: 14px; display: flex; flex-direction: column; gap: 9px;
+    }
+    .radar-card.bias-BUY { border-top: 3px solid var(--green); }
+    .radar-card.bias-SELL { border-top: 3px solid var(--red); }
+    .radar-card.bias-POI { border-top: 3px solid var(--amber); }
+
+    .conf-bar {
+      height: 6px; border-radius: 99px; background: #0d1322; overflow: hidden;
+    }
+    .conf-fill { height: 100%; border-radius: 99px; }
+    .fill-BUY { background: linear-gradient(90deg, #059669, #34d399); }
+    .fill-SELL { background: linear-gradient(90deg, #dc2626, #f87171); }
+    .fill-POI { background: linear-gradient(90deg, #d97706, #fbbf24); }
+
+    .sr-row {
+      display: grid; grid-template-columns: 1fr 1fr; gap: 8px;
+      background: #0e1525; padding: 8px 10px; border-radius: 8px; font-size: 0.77rem;
+    }
+
+    /* Cartes Calendrier Économique */
+    .filter-bar {
+      display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 12px;
+    }
+    .eco-list { display: flex; flex-direction: column; gap: 11px; }
+    .eco-card {
+      background: var(--panel-2); border: 1px solid var(--border);
+      border-left: 4px solid #64748b; border-radius: 11px; padding: 13px 15px;
+    }
+    .eco-card.imp-High { border-left-color: var(--red); }
+    .eco-card.imp-Medium { border-left-color: var(--amber); }
+    .eco-card.imp-Low { border-left-color: #3b82f6; }
+    .eco-nums {
+      display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px;
+      background: #0e1526; padding: 8px 12px; border-radius: 8px; margin: 9px 0;
+      font-size: 0.8rem;
+    }
+    .eco-pred-box {
+      background: rgba(13, 19, 34, 0.75); border: 1px solid #24324f;
+      border-radius: 9px; padding: 10px 12px; font-size: 0.8rem; line-height: 1.48;
+    }
+    .pair-pills { display: flex; flex-wrap: wrap; gap: 5px; margin: 6px 0; }
+    .pair-pill {
+      padding: 2px 8px; border-radius: 6px; font-size: 0.72rem; font-weight: 700;
+    }
+    .pp-BUY { background: rgba(16,185,129,0.16); color: #34d399; border: 1px solid rgba(16,185,129,0.35); }
+    .pp-SELL { background: rgba(239,68,68,0.16); color: #f87171; border: 1px solid rgba(239,68,68,0.35); }
   </style>
 </head>
 <body>
@@ -418,7 +489,17 @@
         <button class="btn-sm" id="btn-notif" onclick="enableBrowserNotif()">🔔 Notifs PC</button>
       </div>
     </header>
-    <div class="grid">
+
+    <div class="main-nav">
+      <button type="button" class="nav-pill active" id="nav-alerts" onclick="switchMainView('alerts')">
+        🎯 Mes Alertes Prix (Entrée • TP • SL)
+      </button>
+      <button type="button" class="nav-pill" id="nav-macro" onclick="switchMainView('macro')">
+        📅 Calendrier Éco &amp; Prédictions (Or &amp; Forex)
+      </button>
+    </div>
+
+    <div class="grid" id="view-alerts">
       <!-- COLONNE GAUCHE : FORMULAIRE + DISCORD -->
       <div>
         <div class="card">
@@ -725,6 +806,10 @@
             <input type="text" id="inp-webhook" placeholder="https://discord.com/api/webhooks/..." />
           </div>
           <label class="check-row">
+            <input type="checkbox" id="inp-eco-alerts" checked />
+            <span>📅 M'alerter 15 min avant les annonces 🔴 Rouges (+ prédictions Or &amp; Forex)</span>
+          </label>
+          <label class="check-row">
             <input type="checkbox" id="inp-pc-beep" checked />
             <span>Bip sonore Windows sur le PC en plus du navigateur</span>
           </label>
@@ -771,6 +856,78 @@
         </div>
       </div>
     </div>
+
+    <!-- VUE 2 : CALENDRIER ÉCONOMIQUE & RADAR PRÉDICTIONS OR + FOREX -->
+    <div id="view-macro" style="display:none;">
+      <!-- RADAR PRÉDICTIONS MULTI-ACTIFS -->
+      <div class="card">
+        <div class="card-title" style="flex-wrap:wrap; gap:10px;">
+          <div>
+            <span>🔮 Radar Prédictions en Direct — Or (XAUUSD) &amp; Paires Forex</span>
+            <div style="font-size:0.76rem; color:var(--muted); font-weight:400; margin-top:2px;">
+              Croisement automatique : <b>TradingView (26 indicateurs H1/H4/D1)</b> + <b>Dollar Index (DXY)</b> + <b>Calendrier Forex Factory / Myfxbook</b>
+            </div>
+          </div>
+          <div style="display:flex; align-items:center; gap:8px;">
+            <span id="dxy-pill" class="pill" style="font-size:0.76rem;">💵 DXY: chargement...</span>
+            <button type="button" class="btn-sm" onclick="loadMacroOverview(true)">🔄 Actualiser</button>
+          </div>
+        </div>
+
+        <div class="filter-bar">
+          <button type="button" class="tab-btn active" id="rf-ALL" onclick="setRadarFilter('ALL')">Tous (Or + Forex)</button>
+          <button type="button" class="tab-btn" id="rf-GOLD" onclick="setRadarFilter('GOLD')">🥇 Or (XAUUSD)</button>
+          <button type="button" class="tab-btn" id="rf-FOREX_CALM" onclick="setRadarFilter('FOREX_CALM')">💱 Forex Peu Volatiles</button>
+          <button type="button" class="tab-btn" id="rf-FOREX_MAJ" onclick="setRadarFilter('FOREX_MAJ')">💱 Forex Majeures</button>
+          <span id="macro-updated-at" style="margin-left:auto; font-size:0.74rem; color:var(--muted);"></span>
+        </div>
+
+        <div id="radar-container" class="radar-grid">
+          <div class="empty-state">Analyse TradingView &amp; Macro en cours...</div>
+        </div>
+      </div>
+
+      <!-- CALENDRIER ÉCONOMIQUE & SCÉNARIOS -->
+      <div class="card">
+        <div class="card-title" style="flex-wrap:wrap; gap:10px;">
+          <div>
+            <span>📅 Calendrier Économique &amp; Prédictions d'Annonces (Forex Factory + Myfxbook)</span>
+            <div style="font-size:0.76rem; color:var(--muted); font-weight:400; margin-top:2px;">
+              Scénarios d'impact automatiques sur <b>XAUUSD</b> et toutes les <b>paires Forex</b> avant et à la publication des chiffres
+            </div>
+          </div>
+        </div>
+
+        <div class="filter-bar">
+          <select id="cal-impact-filter" style="width:auto; padding:7px 11px; font-size:0.8rem;" onchange="renderCalendar()">
+            <option value="HIGH_MED">🔴 Fort + 🟠 Moyen Impact</option>
+            <option value="HIGH">🔴 Fort Impact uniquement</option>
+            <option value="ALL">Toutes les annonces</option>
+          </select>
+
+          <select id="cal-ccy-filter" style="width:auto; padding:7px 11px; font-size:0.8rem;" onchange="renderCalendar()">
+            <option value="ALL">🌍 Toutes les devises (Or &amp; Forex)</option>
+            <option value="USD">🇺🇸 USD (Or XAUUSD &amp; Paires USD)</option>
+            <option value="EUR">🇪🇺 EUR (EURUSD, EURGBP, EURCHF...)</option>
+            <option value="GBP">🇬🇧 GBP (GBPUSD, EURGBP...)</option>
+            <option value="JPY">🇯🇵 JPY (USDJPY, EURJPY...)</option>
+            <option value="CHF">🇨🇭 CHF (USDCHF, EURCHF, AUDCHF)</option>
+            <option value="AUD">🇦🇺 AUD (AUDUSD, AUDNZD, AUDCHF)</option>
+            <option value="NZD">🇳🇿 NZD (NZDUSD, AUDNZD)</option>
+            <option value="CAD">🇨🇦 CAD (USDCAD, AUDCAD, EURCAD)</option>
+          </select>
+
+          <label class="check-row" style="margin-bottom:0; margin-left:6px;">
+            <input type="checkbox" id="cal-hide-past" checked onchange="renderCalendar()" />
+            <span>Masquer les annonces déjà terminées</span>
+          </label>
+        </div>
+
+        <div id="calendar-container" class="eco-list">
+          <div class="empty-state">Chargement du calendrier économique...</div>
+        </div>
+      </div>
+    </div>
   </div>
 
   <script>
@@ -782,6 +939,9 @@
     let quoteTimer = null;
     let currentFormQuote = null;
     let prevLivePrices = {};
+    let macroData = { calendar: [], radar: { assets: [], dxy: null, updated_at: '' } };
+    let currentMainView = 'alerts';
+    let radarFilter = 'ALL';
     let authToken = localStorage.getItem('alert_bot_token') || '';
     let authMode = 'login';
     let wsConn = null;
@@ -1255,6 +1415,7 @@
       updateRR();
       await loadState();
     }
+
     function startEdit(id, focusTp = false) {
       const a = state.alerts.find(x => x.id === id);
       if (!a) return;
@@ -1340,11 +1501,12 @@
     async function saveSettings() {
       const wh = document.getElementById('inp-webhook').value.trim();
       const beep = document.getElementById('inp-pc-beep').checked;
+      const eco = document.getElementById('inp-eco-alerts').checked;
       const msg = document.getElementById('settings-msg');
       const r = await fetch('/api/settings', {
         method: 'POST',
         headers: apiHeaders({ 'Content-Type': 'application/json' }),
-        body: JSON.stringify({ discord_webhook_url: wh, pc_beep_enabled: beep }),
+        body: JSON.stringify({ discord_webhook_url: wh, pc_beep_enabled: beep, eco_alerts_enabled: eco }),
       });
       if (r.status === 401) { await promptPin(); return; }
       msg.style.color = r.ok ? 'var(--green)' : 'var(--red)';
@@ -1354,6 +1516,7 @@
     async function testDiscord() {
       const wh = document.getElementById('inp-webhook').value.trim();
       const beep = document.getElementById('inp-pc-beep').checked;
+      const eco = document.getElementById('inp-eco-alerts').checked;
       const msg = document.getElementById('settings-msg');
       msg.style.color = 'var(--muted)';
       msg.textContent = 'Envoi du test sur Discord...';
@@ -1361,7 +1524,7 @@
       const r = await fetch('/api/test-discord', {
         method: 'POST',
         headers: apiHeaders({ 'Content-Type': 'application/json' }),
-        body: JSON.stringify({ discord_webhook_url: wh, pc_beep_enabled: beep }),
+        body: JSON.stringify({ discord_webhook_url: wh, pc_beep_enabled: beep, eco_alerts_enabled: eco }),
       });
       if (r.status === 401) { await promptPin(); return; }
       const d = await r.json().catch(() => ({}));
@@ -1613,6 +1776,7 @@
         if (initSettings && state.settings) {
           document.getElementById('inp-webhook').value = state.settings.discord_webhook_url || '';
           document.getElementById('inp-pc-beep').checked = state.settings.pc_beep_enabled !== false;
+          document.getElementById('inp-eco-alerts').checked = state.settings.eco_alerts_enabled !== false;
         }
       }
     }
@@ -1660,6 +1824,14 @@
           showToast(e.event_type, title, e.message);
           sendNativeNotification(title, e.message);
           loadState();
+        } else if (data.type === 'macro_alert') {
+          playChime('ENTRY');
+          const title = data.stage === 'ACTUAL'
+            ? `🚨 RÉSULTAT ÉCO [${data.event.currency}]`
+            : `⚠️ NEWS ROUGE IMMINENTE [${data.event.currency}]`;
+          showToast('ENTRY', title, data.message);
+          sendNativeNotification(title, data.message);
+          if (currentMainView === 'macro') loadMacroOverview(true);
         } else if (data.type === 'alerts_updated') {
           loadState();
         }
@@ -1668,6 +1840,201 @@
       ws.onclose = () => {
         setTimeout(connectWS, 2500);
       };
+    }
+
+    function switchMainView(view) {
+      currentMainView = view;
+      document.getElementById('nav-alerts').className = 'nav-pill' + (view === 'alerts' ? ' active' : '');
+      document.getElementById('nav-macro').className = 'nav-pill' + (view === 'macro' ? ' active' : '');
+      document.getElementById('view-alerts').style.display = view === 'alerts' ? 'grid' : 'none';
+      document.getElementById('view-macro').style.display = view === 'macro' ? 'block' : 'none';
+      if (view === 'macro' && (!macroData.radar.assets || !macroData.radar.assets.length)) {
+        loadMacroOverview(false);
+      }
+    }
+
+    function setRadarFilter(f) {
+      radarFilter = f;
+      ['ALL', 'GOLD', 'FOREX_CALM', 'FOREX_MAJ'].forEach(k => {
+        const el = document.getElementById(`rf-${k}`);
+        if (el) el.className = 'tab-btn' + (k === f ? ' active' : '');
+      });
+      renderRadar();
+    }
+
+    async function loadMacroOverview(force = false) {
+      try {
+        if (force) {
+          document.getElementById('macro-updated-at').textContent = 'Actualisation en cours...';
+        }
+        const r = await fetch(`/api/macro/overview?force=${force ? 'true' : 'false'}`);
+        if (!r.ok) return;
+        macroData = await r.json();
+        renderRadar();
+        renderCalendar();
+      } catch (e) {}
+    }
+
+    function createAlertFromRadar(symbol, levelPrice, noteTxt) {
+      switchMainView('alerts');
+      cancelEdit();
+      pickSym(symbol, 'DERIV');
+      setDirection('POI');
+      document.getElementById('inp-entry').value = fmtPrice(levelPrice);
+      document.getElementById('inp-tp').value = '';
+      document.getElementById('inp-sl').value = '';
+      document.getElementById('inp-note').value = noteTxt;
+      updateRR();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      showToast('ENTRY', `🎯 Niveau pré-rempli (${symbol})`, `Clique sur "Activer l\'alerte" pour surveiller ${fmtPrice(levelPrice)}.`);
+    }
+
+    function renderRadar() {
+      const radar = macroData.radar || {};
+      const assets = radar.assets || [];
+      const dxy = radar.dxy;
+
+      const dxyPill = document.getElementById('dxy-pill');
+      if (dxy) {
+        const sign = dxy.change_pct >= 0 ? '+' : '';
+        dxyPill.textContent = `💵 DXY ${dxy.price} (${sign}${dxy.change_pct}%) • ${dxy.bias}`;
+      } else {
+        dxyPill.textContent = '💵 DXY: —';
+      }
+      document.getElementById('macro-updated-at').textContent =
+        radar.updated_at ? `Mis à jour : ${radar.updated_at}` : '';
+
+      const filtered = radarFilter === 'ALL' ? assets : assets.filter(a => a.category === radarFilter);
+      const box = document.getElementById('radar-container');
+      if (!filtered.length) {
+        box.innerHTML = `<div class="empty-state">Aucune donnée disponible pour ce filtre.</div>`;
+        return;
+      }
+
+      box.innerHTML = filtered.map(a => {
+        const badgeCls = a.bias_dir === 'BUY' ? 'badge-buy' : a.bias_dir === 'SELL' ? 'badge-sell' : 'badge-poi';
+        const chgSign = a.change_pct >= 0 ? '+' : '';
+        const chgColor = a.change_pct >= 0 ? 'var(--green)' : 'var(--red)';
+        const icon = a.symbol === 'XAUUSD' ? '🥇 ' : '💱 ';
+        return `
+          <div class="radar-card bias-${a.bias_dir}">
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+              <div>
+                <strong style="font-size:1rem;">${icon}${a.symbol}</strong>
+                <div style="font-size:0.73rem; color:var(--muted);">${a.label}</div>
+              </div>
+              <div style="text-align:right;">
+                <div style="font-family:Consolas,monospace; font-weight:700; font-size:0.96rem;">${fmtPrice(a.price)}</div>
+                <div style="font-size:0.73rem; color:${chgColor};">${chgSign}${a.change_pct}%</div>
+              </div>
+            </div>
+
+            <div style="display:flex; justify-content:space-between; align-items:center;">
+              <span class="badge ${badgeCls}">${a.verdict}</span>
+              <span style="font-size:0.78rem; font-weight:700;">Confiance : ${a.confidence}%</span>
+            </div>
+            <div class="conf-bar">
+              <div class="conf-fill fill-${a.bias_dir}" style="width:${a.confidence}%"></div>
+            </div>
+
+            <div style="font-size:0.75rem; color:var(--muted); line-height:1.45;">
+              ${a.reasons.map(r => `• ${r}`).join('<br/>')}
+              ${a.news_warning ? `<div style="color:#fbbf24; margin-top:4px; font-weight:600;">⚠️ News Rouge : ${a.news_warning}</div>` : ''}
+            </div>
+
+            <div class="sr-row">
+              <div>
+                <span style="color:var(--muted); display:block;">🟢 Support Clé</span>
+                <strong style="font-family:Consolas,monospace; color:#34d399;">${fmtPrice(a.support)}</strong>
+              </div>
+              <div>
+                <span style="color:var(--muted); display:block;">🔴 Résistance Clé</span>
+                <strong style="font-family:Consolas,monospace; color:#f87171;">${fmtPrice(a.resistance)}</strong>
+              </div>
+            </div>
+
+            <div style="display:grid; grid-template-columns:1fr 1fr; gap:6px;">
+              <button type="button" class="btn-xs" onclick="createAlertFromRadar('${a.symbol}', ${a.support}, 'Support Clé Radar (${a.verdict})')">🎯 Alerte Support</button>
+              <button type="button" class="btn-xs" onclick="createAlertFromRadar('${a.symbol}', ${a.resistance}, 'Résistance Clé Radar (${a.verdict})')">🎯 Alerte Résistance</button>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function renderCalendar() {
+      const list = macroData.calendar || [];
+      const impFilter = document.getElementById('cal-impact-filter').value;
+      const ccyFilter = document.getElementById('cal-ccy-filter').value;
+      const hidePast = document.getElementById('cal-hide-past').checked;
+
+      const filtered = list.filter(ev => {
+        if (hidePast && ev.is_past) return false;
+        if (impFilter === 'HIGH' && ev.impact !== 'High') return false;
+        if (impFilter === 'HIGH_MED' && ev.impact !== 'High' && ev.impact !== 'Medium') return false;
+        if (ccyFilter !== 'ALL' && ev.currency !== ccyFilter) return false;
+        return true;
+      });
+
+      const box = document.getElementById('calendar-container');
+      if (!filtered.length) {
+        box.innerHTML = `<div class="empty-state">Aucune annonce à venir pour ce filtre (décoche "Masquer les annonces déjà terminées" pour revoir celles passées).</div>`;
+        return;
+      }
+
+      box.innerHTML = filtered.map(ev => {
+        const dtLocal = new Date(ev.time_utc).toLocaleString('fr-FR', {
+          weekday: 'short', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit'
+        });
+        const impBadge =
+          ev.impact === 'High' ? '<span class="badge badge-sell">🔴 Fort Impact</span>' :
+          ev.impact === 'Medium' ? '<span class="badge badge-poi">🟠 Moyen Impact</span>' :
+          '<span class="badge badge-src">🟡 Faible</span>';
+
+        const an = ev.analysis || {};
+        const pills = (an.pair_predictions || []).map(p =>
+          `<span class="pair-pill pp-${p.bias}">${p.label}</span>`
+        ).join('');
+
+        return `
+          <div class="eco-card imp-${ev.impact}">
+            <div style="display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:8px;">
+              <div style="display:flex; flex-wrap:wrap; align-items:center; gap:8px;">
+                <span class="badge badge-src" style="font-size:0.8rem; color:#fff;">${ev.currency}</span>
+                ${impBadge}
+                <strong style="font-size:0.95rem;">${ev.title}</strong>
+              </div>
+              <div style="font-size:0.78rem; color:var(--muted);">
+                📅 ${dtLocal} • <strong style="color:${ev.is_past ? 'var(--muted)' : '#fbbf24'};">${ev.countdown}</strong>
+              </div>
+            </div>
+
+            <div class="eco-nums">
+              <div>
+                <span style="color:var(--muted); display:block; font-size:0.71rem;">Précédent</span>
+                <strong>${ev.previous}</strong>
+              </div>
+              <div>
+                <span style="color:var(--muted); display:block; font-size:0.71rem;">Prévision (Consensus)</span>
+                <strong style="color:#93c5fd;">${ev.forecast}</strong>
+              </div>
+              <div>
+                <span style="color:var(--muted); display:block; font-size:0.71rem;">Publié (Actual)</span>
+                <strong style="color:${ev.actual ? 'var(--green)' : 'var(--muted)'};">${ev.actual || 'En attente'}</strong>
+              </div>
+            </div>
+
+            <div class="eco-pred-box">
+              <div style="font-weight:600; color:#e2e8f0; margin-bottom:4px;">${an.summary || ''}</div>
+              ${pills ? `<div class="pair-pills">${pills}</div>` : ''}
+              <div style="color:var(--muted); font-size:0.76rem; margin-top:5px;">
+                <div>↗ ${an.scenario_bull_ccy || ''}</div>
+                <div>↘ ${an.scenario_bear_ccy || ''}</div>
+              </div>
+            </div>
+          </div>
+        `;
+      }).join('');
     }
 
     updateNotifBtn();
