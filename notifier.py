@@ -189,9 +189,14 @@ def send_discord_test(webhook_url: str) -> Tuple[bool, str]:
         return False, str(exc)
 
 
-def send_discord_macro_alert(webhook_url: str, ev: dict, stage: str = "PRE") -> Tuple[bool, str]:
+def send_discord_macro_alert(
+    webhook_url: str,
+    ev: dict,
+    stage: str = "PRE",
+    ai_briefing: str = "",
+) -> Tuple[bool, str]:
     """
-    Envoie une alerte Calendrier Économique + Prédictions Or & Forex sur Discord.
+    Envoie une alerte Calendrier Économique + Prédictions Or & Forex (+ Briefing Gemini IA) sur Discord.
     stage = 'PRE' (15-20 min avant l'annonce) ou 'ACTUAL' (résultat publié).
     """
     url = (webhook_url or "").strip()
@@ -230,6 +235,14 @@ def send_discord_macro_alert(webhook_url: str, ev: dict, stage: str = "PRE") -> 
             "inline": False,
         }
     )
+    if ai_briefing:
+        fields.append(
+            {
+                "name": "🤖 Briefing Analyste Gemini IA",
+                "value": ai_briefing[:1020],
+                "inline": False,
+            }
+        )
 
     payload = {
         "content": f"@here {headline}",
