@@ -21,7 +21,8 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from cloud_sync import SupabaseStateSync
-from notifier import fmt_price, play_pc_beep, send_discord_alert, send_discord_test
+from macro_intel import MacroIntelEngine
+from notifier import fmt_price, play_pc_beep, send_discord_alert, send_discord_macro_alert, send_discord_test
 from price_feeds import PriceFeedManager, resolve_symbol
 
 logging.basicConfig(
@@ -42,6 +43,7 @@ MT5_BRIDGE_TOKEN = os.getenv("MT5_BRIDGE_TOKEN", "").strip()
 IS_CLOUD = bool(os.getenv("RENDER") or os.getenv("PORT"))
 
 cloud = SupabaseStateSync()
+macro_engine = MacroIntelEngine()
 
 
 # ---------------------------------------------------------------------------
@@ -102,10 +104,14 @@ def init_db() -> None:
                 is_admin INTEGER NOT NULL DEFAULT 0,
                 discord_webhook_url TEXT NOT NULL DEFAULT '',
                 pc_beep_enabled INTEGER NOT NULL DEFAULT 1,
+                eco_alerts_enabled INTEGER NOT NULL DEFAULT 1,
                 created_at TEXT NOT NULL
             )
             """
         )
+        u_cols = {c["name"] for c in conn.execute("PRAGMA table_info(users)").fetchall()}
+        if "eco_alerts_enabled" not in u_cols:
+            conn.execute("ALTER TABLE users ADD COLUMN eco_alerts_enabled INTEGER NOT NULL DEFAULT 1")
 
         conn.execute(
             """
@@ -408,6 +414,7 @@ class AlertUpdate(BaseModel):
 class SettingsUpdate(BaseModel):
     discord_webhook_url: str = ""
     pc_beep_enabled: bool = True
+    eco_alerts_enabled: bool = True
 
 
 class MT5TickBatch(BaseModel):
@@ -737,6 +744,63 @@ def ensure_pwa_icons() -> None:
 
 
 # ---------------------------------------------------------------------------
+# Boucle de surveillance automatique du Calendrier Économique (Or & Forex)
+# ---------------------------------------------------------------------------
+async def macro_watcher_loop() -> None:
+    await asyncio.sleep(5)
+    while True:
+        try:
+            events = await asyncio.to_thread(macro_engine.get_calendar, False)
+            for ev in events:
+                if ev.get("impact") != "High":
+                    continue
+                mins = ev.get("minutes_until", 9999)
+                ev_id = ev["id"]
+
+                # 1) Alerte Pré-Annonce (entre 12 et 20 min avant une News Rouge)
+                pre_key = f"PRE:{ev_id}"
+                if 12 <= mins <= 20 and pre_key not in macro_engine.notified_keys:
+                    macro_engine.notified_keys.add(pre_key)
+                    await dispatch_macro_alert_to_users(ev, stage="PRE")
+
+                # 2) Alerte Résultat Publié (si Actual est dispo dans les 25 min après la sortie)
+                act_key = f"ACT:{ev_id}"
+                if -25 <= mins <= 3 and ev.get("actual") and act_key not in macro_engine.notified_keys:
+                    macro_engine.notified_keys.add(act_key)
+                    await dispatch_macro_alert_to_users(ev, stage="ACTUAL")
+        except Exception as exc:
+            log.warning("Erreur macro_watcher_loop: %s", exc)
+        await asyncio.sleep(60)
+
+
+async def dispatch_macro_alert_to_users(ev: dict, stage: str) -> None:
+    with get_conn() as conn:
+        users = [dict(r) for r in conn.execute("SELECT * FROM users WHERE eco_alerts_enabled = 1").fetchall()]
+
+    ccy = ev.get("currency", "USD")
+    an = ev.get("analysis") or {}
+    if stage == "ACTUAL":
+        msg = f"🚨 [{ccy}] {ev['title']} publié : {ev['actual']} (prévu {ev['forecast']}) — {an.get('summary', '')}"
+    else:
+        msg = f"⚠️ [{ccy}] News Rouge dans {ev['minutes_until']} min : {ev['title']} — {an.get('summary', '')}"
+
+    for u in users:
+        uid = u["id"]
+        wh = (u.get("discord_webhook_url") or "").strip()
+        if wh:
+            await asyncio.to_thread(send_discord_macro_alert, wh, ev, stage)
+        await broadcast_ws(
+            {
+                "type": "macro_alert",
+                "stage": stage,
+                "message": msg,
+                "event": ev,
+            },
+            target_user_id=uid,
+        )
+
+
+# ---------------------------------------------------------------------------
 # Cycle de vie FastAPI
 # ---------------------------------------------------------------------------
 @asynccontextmanager
@@ -747,7 +811,9 @@ async def lifespan(app: FastAPI):
     feeds = PriceFeedManager(on_tick=on_price_tick)
     reload_active_cache()
     await feeds.start()
+    watcher_task = asyncio.create_task(macro_watcher_loop())
     yield
+    watcher_task.cancel()
 
 
 app = FastAPI(title="Trading Alert Bot", lifespan=lifespan)
@@ -995,6 +1061,7 @@ async def get_state(x_auth_token: Optional[str] = Header(default=None)):
             "discord_webhook_url": wh,
             "discord_configured": bool(wh.strip()),
             "pc_beep_enabled": bool(user.get("pc_beep_enabled", 1)),
+            "eco_alerts_enabled": bool(user.get("eco_alerts_enabled", 1)),
         },
     }
 
@@ -1234,11 +1301,28 @@ async def save_settings(body: SettingsUpdate, user: dict = Depends(require_curre
     uid = user["id"]
     with get_conn() as conn:
         conn.execute(
-            "UPDATE users SET discord_webhook_url = ?, pc_beep_enabled = ? WHERE id = ?",
-            (body.discord_webhook_url.strip(), 1 if body.pc_beep_enabled else 0, uid),
+            "UPDATE users SET discord_webhook_url = ?, pc_beep_enabled = ?, eco_alerts_enabled = ? WHERE id = ?",
+            (
+                body.discord_webhook_url.strip(),
+                1 if body.pc_beep_enabled else 0,
+                1 if body.eco_alerts_enabled else 0,
+                uid,
+            ),
         )
     push_cloud_snapshot()
     return {"ok": True}
+
+
+@app.get("/api/macro/overview")
+async def get_macro_overview(force: bool = False):
+    cal, radar = await asyncio.gather(
+        asyncio.to_thread(macro_engine.get_calendar, force),
+        asyncio.to_thread(macro_engine.get_market_radar, force),
+    )
+    return {
+        "calendar": cal,
+        "radar": radar,
+    }
 
 
 @app.post("/api/test-discord")
