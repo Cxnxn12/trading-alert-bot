@@ -1,4 +1,4 @@
-const CACHE_NAME = 'trading-alert-bot-v1';
+const CACHE_NAME = 'trading-alert-bot-v2';
 const SHELL_ASSETS = [
   '/',
   '/manifest.json',
