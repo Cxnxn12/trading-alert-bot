@@ -174,7 +174,7 @@ def send_discord_test(webhook_url: str) -> Tuple[bool, str]:
         "embeds": [
             {
                 "title": "🔔 Test réussi — Trading Alert Bot",
-                "description": "Ton bot d'alerte est bien connecté à Discord !\nTu peux recevoir des alertes **Entrée seule (pour guetter confirmation)** ou avec **TP / SL**.",
+                "description": "Ton bot d'alerte est bien connecté à Discord !\nTu peux recevoir tes alertes **Entrée / TP / SL** ainsi que les **Prédictions Calendrier Éco (Or & Forex)**.",
                 "color": 0x10B981,
                 "timestamp": datetime.now(timezone.utc).isoformat(),
             }
@@ -185,5 +185,66 @@ def send_discord_test(webhook_url: str) -> Tuple[bool, str]:
         if r.ok:
             return True, "Message de test envoyé sur Discord !"
         return False, f"HTTP {r.status_code}: {r.text[:160]}"
+    except Exception as exc:
+        return False, str(exc)
+
+
+def send_discord_macro_alert(webhook_url: str, ev: dict, stage: str = "PRE") -> Tuple[bool, str]:
+    """
+    Envoie une alerte Calendrier Économique + Prédictions Or & Forex sur Discord.
+    stage = 'PRE' (15-20 min avant l'annonce) ou 'ACTUAL' (résultat publié).
+    """
+    url = (webhook_url or "").strip()
+    if not url:
+        return False, "Pas de webhook"
+
+    ccy = ev.get("currency", "USD")
+    title_ev = ev.get("title", "Annonce Économique")
+    forecast = ev.get("forecast", "—")
+    previous = ev.get("previous", "—")
+    actual = ev.get("actual", "")
+    an = ev.get("analysis") or {}
+    pairs_txt = " • ".join(p["label"] for p in (an.get("pair_predictions") or [])[:5]) or "Surveiller la volatilité"
+
+    if stage == "ACTUAL" and actual:
+        headline = f"🚨 RÉSULTAT PUBLIÉ [{ccy}] — {title_ev}"
+        color = 0x10B981 if an.get("ccy_bias") == "BULLISH" else (0xEF4444 if an.get("ccy_bias") == "BEARISH" else 0xF59E0B)
+    else:
+        headline = f"⚠️ ANNONCE ROUGE DANS {max(1, ev.get('minutes_until', 15))} MIN [{ccy}] — {title_ev}"
+        color = 0xF59E0B
+
+    fields = [
+        {"name": "Devise", "value": f"**{ccy}** (🔴 Fort Impact)", "inline": True},
+        {"name": "Précédent", "value": f"`{previous}`", "inline": True},
+        {"name": "Prévision (Consensus)", "value": f"`{forecast}`", "inline": True},
+    ]
+    if actual:
+        fields.append({"name": "⚡ Chiffre Publié (Actual)", "value": f"**`{actual}`**", "inline": True})
+
+    fields.append({"name": "🔮 Analyse & Prédiction (Or & Forex)", "value": an.get("summary", "—"), "inline": False})
+    fields.append({"name": "📊 Impact attendu sur les actifs", "value": pairs_txt, "inline": False})
+    fields.append(
+        {
+            "name": "🎯 Les 2 Scénarios à trader",
+            "value": f"• {an.get('scenario_bull_ccy', '')}\n• {an.get('scenario_bear_ccy', '')}",
+            "inline": False,
+        }
+    )
+
+    payload = {
+        "content": f"@here {headline}",
+        "embeds": [
+            {
+                "title": headline,
+                "color": color,
+                "fields": fields,
+                "footer": {"text": "Trading Alert Bot • Calendrier Éco & Prédictions Or / Forex"},
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+            }
+        ],
+    }
+    try:
+        r = requests.post(url, json=payload, headers=HEADERS, timeout=15)
+        return (r.ok, "OK" if r.ok else f"HTTP {r.status_code}")
     except Exception as exc:
         return False, str(exc)
