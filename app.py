@@ -779,6 +779,13 @@ async def dispatch_macro_alert_to_users(ev: dict, stage: str) -> None:
 
     ccy = ev.get("currency", "USD")
     an = ev.get("analysis") or {}
+    ai_brief = ""
+    if macro_engine.is_gemini_configured():
+        try:
+            ai_brief = await asyncio.to_thread(macro_engine.generate_ai_event_briefing, ev["id"])
+        except Exception as exc:
+            log.warning("Gemini macro alert briefing err: %s", exc)
+
     if stage == "ACTUAL":
         msg = f"🚨 [{ccy}] {ev['title']} publié : {ev['actual']} (prévu {ev['forecast']}) — {an.get('summary', '')}"
     else:
@@ -788,12 +795,13 @@ async def dispatch_macro_alert_to_users(ev: dict, stage: str) -> None:
         uid = u["id"]
         wh = (u.get("discord_webhook_url") or "").strip()
         if wh:
-            await asyncio.to_thread(send_discord_macro_alert, wh, ev, stage)
+            await asyncio.to_thread(send_discord_macro_alert, wh, ev, stage, ai_brief)
         await broadcast_ws(
             {
                 "type": "macro_alert",
                 "stage": stage,
                 "message": msg,
+                "ai_briefing": ai_brief,
                 "event": ev,
             },
             target_user_id=uid,
@@ -855,6 +863,7 @@ async def health_check(request: Request):
         "users_count": users_cnt,
         "active_alerts": len(active_alerts_cache),
         "deriv_connected": feeds.deriv_connected if feeds else False,
+        "gemini_enabled": macro_engine.is_gemini_configured(),
         "supabase_enabled": cloud.enabled,
         "supabase_last_sync_ok": cloud.last_sync_ok,
     }
@@ -1016,6 +1025,7 @@ async def get_state(x_auth_token: Optional[str] = Header(default=None)):
     st = feeds.status_dict() if feeds else {}
     st["supabase_enabled"] = cloud.enabled
     st["supabase_ok"] = cloud.last_sync_ok
+    st["gemini_enabled"] = macro_engine.is_gemini_configured()
 
     if not user:
         return {
@@ -1322,7 +1332,30 @@ async def get_macro_overview(force: bool = False):
     return {
         "calendar": cal,
         "radar": radar,
+        "gemini_enabled": macro_engine.is_gemini_configured(),
     }
+
+
+@app.get("/api/macro/ai-event")
+async def get_ai_event_analysis(event_id: str, _: dict = Depends(require_current_user)):
+    if not macro_engine.is_gemini_configured():
+        raise HTTPException(status_code=400, detail="Clé GEMINI_API_KEY non configurée sur le serveur.")
+    try:
+        text = await asyncio.to_thread(macro_engine.generate_ai_event_briefing, event_id)
+        return {"ok": True, "event_id": event_id, "briefing": text}
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Erreur Gemini IA : {exc}")
+
+
+@app.get("/api/macro/ai-asset")
+async def get_ai_asset_analysis(symbol: str, _: dict = Depends(require_current_user)):
+    if not macro_engine.is_gemini_configured():
+        raise HTTPException(status_code=400, detail="Clé GEMINI_API_KEY non configurée sur le serveur.")
+    try:
+        text = await asyncio.to_thread(macro_engine.generate_ai_asset_briefing, symbol)
+        return {"ok": True, "symbol": symbol.upper(), "briefing": text}
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Erreur Gemini IA : {exc}")
 
 
 @app.post("/api/test-discord")
