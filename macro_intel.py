@@ -1,4 +1,5 @@
 import logging
+import os
 import re
 import time
 import xml.etree.ElementTree as ET
@@ -307,7 +308,121 @@ class MacroIntelEngine:
         self._cal_ts: float = 0.0
         self._radar_cache: dict = {"assets": [], "dxy": None, "updated_at": None}
         self._radar_ts: float = 0.0
+        self._ai_cache: Dict[str, Tuple[float, str]] = {}
         self.notified_keys: set = set()
+
+    def is_gemini_configured(self, override_key: Optional[str] = None) -> bool:
+        k = (override_key or os.getenv("GEMINI_API_KEY", "")).strip()
+        return bool(k)
+
+    def _call_gemini(self, system_prompt: str, user_prompt: str, override_key: Optional[str] = None) -> str:
+        api_key = (override_key or os.getenv("GEMINI_API_KEY", "")).strip()
+        if not api_key:
+            raise RuntimeError("Clé GEMINI_API_KEY non configurée sur le serveur.")
+        from google import genai
+
+        client = genai.Client(api_key=api_key)
+        interaction = client.interactions.create(
+            model="gemini-3.5-flash-lite",
+            system_instruction=system_prompt,
+            input=user_prompt,
+            store=False,
+        )
+        return (interaction.output_text or "").strip()
+
+    def generate_ai_event_briefing(self, event_id: str, override_key: Optional[str] = None) -> str:
+        """Génère un briefing d'analyste macro en français avec Gemini IA pour une annonce économique."""
+        cal = self.get_calendar()
+        ev = next((x for x in cal if x["id"] == event_id), None)
+        if not ev:
+            raise ValueError("Annonce introuvable dans le calendrier.")
+
+        cache_key = f"ev:{event_id}:{ev.get('actual', '')}"
+        now = time.time()
+        if cache_key in self._ai_cache and (now - self._ai_cache[cache_key][0]) < 1800:
+            return self._ai_cache[cache_key][1]
+
+        radar = self.get_market_radar()
+        dxy = radar.get("dxy") or {}
+        assets_map = {a["symbol"]: a for a in radar.get("assets", [])}
+        gold = assets_map.get("XAUUSD") or {}
+
+        ccy = ev["currency"]
+        impacted_syms = [s for s, _ in CURRENCY_IMPACTED_PAIRS.get(ccy, [])[:4]]
+        live_context_lines = []
+        if dxy:
+            live_context_lines.append(f"- Dollar Index (DXY) : {dxy.get('price')} ({dxy.get('bias')})")
+        if gold:
+            live_context_lines.append(
+                f"- Or (XAUUSD) : prix {gold.get('price')}, Support {gold.get('support')}, Résistance {gold.get('resistance')}, Verdict technique {gold.get('verdict')}"
+            )
+        for sym in impacted_syms:
+            if sym != "XAUUSD" and sym in assets_map:
+                a = assets_map[sym]
+                live_context_lines.append(
+                    f"- {sym} : prix {a.get('price')}, Support {a.get('support')}, Résistance {a.get('resistance')}, Verdict {a.get('verdict')}"
+                )
+
+        sys_inst = (
+            "Tu es un analyste macroéconomique senior spécialisé sur l'Or (XAUUSD) et le Forex (SMC / Price Action). "
+            "Rédige en français clair, direct et professionnel (maximum 6 lignes courtes avec puces •, sans jargon inutile ni avertissement légal générique). "
+            "Donne : 1) L'enjeu de cette annonce, 2) L'impact précis sur XAUUSD et les paires Forex concernées selon la surprise, "
+            "3) Le piège classique de liquidité (fausse mèche M5) à éviter à la sortie."
+        )
+        prompt = (
+            f"Annonce : [{ccy}] {ev['title']} (Impact : {ev['impact']}, {ev.get('countdown', '')})\n"
+            f"Précédent : {ev['previous']} | Prévision (Consensus) : {ev['forecast']} | Publié (Actual) : {ev['actual'] or 'Pas encore publié'}\n"
+            f"Contexte marché en direct :\n" + "\n".join(live_context_lines)
+        )
+
+        text = self._call_gemini(sys_inst, prompt, override_key=override_key)
+        if text:
+            self._ai_cache[cache_key] = (now, text)
+        return text
+
+    def generate_ai_asset_briefing(self, symbol: str, override_key: Optional[str] = None) -> str:
+        """Génère un plan d'analyse IA (Technique TradingView + Macro Calendrier + DXY) sur XAUUSD ou une paire Forex."""
+        sym_up = symbol.upper().strip()
+        now = time.time()
+        cache_key = f"asset:{sym_up}"
+        if cache_key in self._ai_cache and (now - self._ai_cache[cache_key][0]) < 600:
+            return self._ai_cache[cache_key][1]
+
+        radar = self.get_market_radar()
+        asset = next((a for a in radar.get("assets", []) if a["symbol"] == sym_up), None)
+        if not asset:
+            raise ValueError(f"Actif {sym_up} non trouvé dans le Radar.")
+
+        dxy = radar.get("dxy") or {}
+        cal = self.get_calendar()
+        upcoming = [
+            f"[{e['currency']}] {e['title']} ({e['countdown']}, Prévu {e['forecast']} vs Préc. {e['previous']})"
+            for e in cal
+            if not e.get("is_past") and e.get("impact") in ("High", "Medium")
+        ][:5]
+
+        sys_inst = (
+            "Tu es un analyste institutionnel Or (XAUUSD) et Forex. "
+            "Rédige un briefing opérationnel en français en 4 puces courtes (•) maximum : "
+            "1) Biais directionnel & corrélation Dollar/Macro, "
+            "2) Lecture multi-timeframe (H1/H4/D1 & RSI), "
+            "3) Quelle zone clé (Support ou Résistance) attendre pour guetter une confirmation (CHoCH / rejet M5-M15), "
+            "4) Risque news à surveiller."
+        )
+        prompt = (
+            f"Actif : {asset['symbol']} ({asset['label']})\n"
+            f"Prix actuel : {asset['price']} ({asset['change_pct']}%)\n"
+            f"Signaux TradingView : H1={asset['tv_h1']}, H4={asset['tv_h4']}, D1={asset['tv_d1']} | RSI H1={asset['rsi_h1']}, RSI H4={asset['rsi_h4']}\n"
+            f"Verdict composite : {asset['verdict']} (Confiance {asset['confidence']}%)\n"
+            f"Support Clé : {asset['support']} | Résistance Clé : {asset['resistance']}\n"
+            f"Dollar Index DXY : {dxy.get('price', '—')} ({dxy.get('bias', '—')})\n"
+            f"Prochaines annonces économiques majeures : {'; '.join(upcoming) if upcoming else 'Aucune annonce majeure imminente'}"
+        )
+
+        text = self._call_gemini(sys_inst, prompt, override_key=override_key)
+        if text:
+            self._ai_cache[cache_key] = (now, text)
+        return text
 
     def _fetch_myfxbook_actuals(self) -> Tuple[Dict[str, str], List[dict]]:
         """
@@ -347,6 +462,7 @@ class MacroIntelEngine:
                 prev_val = clean_td(tds[2])
                 cons_val = clean_td(tds[3])
                 act_val = clean_td(tds[4])
+
                 # Identifier le pays / la devise au début du titre Myfxbook
                 ccy = None
                 event_name = raw_title
